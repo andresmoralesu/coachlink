@@ -1,9 +1,13 @@
+import { Kysely, PostgresDialect } from "kysely";
 import pg from "pg";
+import type { DatabaseSchema } from "./db/schema.js";
 
 /** Lo mínimo que la app necesita de la base de datos. Los tests lo reemplazan por un doble. */
 export interface Database {
   ping(): Promise<void>;
   close(): Promise<void>;
+  /** Consultas tipadas (Kysely) sobre el mismo Pool que usa ping. */
+  db: Kysely<DatabaseSchema>;
 }
 
 /**
@@ -24,10 +28,14 @@ export function createDatabase(
   // "error" sin escucha y tumba todo el proceso. Neon cierra conexiones inactivas.
   pool.on("error", onError);
 
+  const db = new Kysely<DatabaseSchema>({ dialect: new PostgresDialect({ pool }) });
+
   return {
     async ping() {
       await pool.query("SELECT 1");
     },
-    close: () => pool.end(),
+    // db.destroy() cierra el Pool: no llamar también a pool.end().
+    close: () => db.destroy(),
+    db,
   };
 }

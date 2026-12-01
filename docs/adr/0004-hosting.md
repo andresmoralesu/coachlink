@@ -67,11 +67,10 @@ Los webhooks de Render (`deploy_ended`) podrían disparar la prueba sin sondeo, 
 | Arranque en frío tras 20 minutos sin tráfico; éxito: tiempo anotado y el cliente sincroniza sin perder operaciones                                                                                                                                                                         | Fase 5 | Cliente con cola de sincronización |
 | 24 horas con el health check activo; éxito: el cómputo de Neon consume menos de 3.3 CU-hours al día (100 entre 30) y los eventos de arranque y apagado del servicio en el panel de Render muestran si los health checks lo mantienen despierto (confirma que el panel registra el apagado) | Fase 5 | Operación con logs y métricas      |
 | Restauración de prueba en Neon: snapshot manual e instant restore a un punto de las últimas 6 horas; éxito: los datos vuelven al estado esperado, con el tiempo anotado                                                                                                                    | Fase 5 | Datos que restaurar                |
-| Coste $0 tras una semana en producción (criterio C11 de la spec 001); éxito: sin cargos en Render ni en Neon y consumo de Neon muy por debajo de 100 CU-hours | Fase 0, a una semana del despliegue (~2 de diciembre) | El paso del tiempo |
 
 ## Resultados de la verificación
 
-Medidos entre el 2026-11-25 y el 2026-11-27 contra el servicio real (Render gratis, Ohio, y Neon gratis, us-east-2).
+Medidos entre el 2026-11-25 y el 2026-12-01 contra el servicio real (Render gratis, Ohio, y Neon gratis, us-east-2).
 
 | Prueba | Resultado | Medición |
 | ------ | --------- | -------- |
@@ -82,6 +81,7 @@ Medidos entre el 2026-11-25 y el 2026-11-27 contra el servicio real (Render grat
 | Prueba posterior lanzada a mano (`workflow_dispatch`) | Superada | Verde en 4 s con producción ya en la versión esperada. |
 | 3. Arranque lento | Superada | Con un Docker Command que esperaba 90 s antes de arrancar, la versión anterior sirvió sin interrupciones (sondeo cada 5 s, sin errores ni respuestas vacías), Render aceptó el deploy, la versión nueva llegó a producción ~2.5 min después del clic y la prueba posterior esperó hasta ver la versión nueva y terminó en verde después del cambio. |
 | Arranque en frío repetido | Superada | Tres mediciones consistentes (~12.5 s en `/health`; ver Consecuencias), la última tras una noche sin tráfico. |
+| Coste $0 tras una semana en producción (C11 de la spec 001) | Superada | Medido el 2026-12-01, a una semana de crear la rama de Neon (2026-11-24). Render: plan Hobby sin tarjeta guardada; factura de noviembre pagada con total $0.00; diciembre hasta la fecha $0.00 y proyección $0.00; 1.17 de 750 horas de instancia gratuita, 1 de 500 minutos de pipeline y 0 MB de 5 GB de ancho de banda. Neon: plan Free; 0.1 CU-horas en el periodo actual (el periodo se reinició el 2026-11-30; unas 0.6 CU-horas como máximo desde la creación del proyecto) frente a las 100 gratuitas, y 32.18 MB de almacenamiento. Migrar al arrancar (desde el 2026-11-30) no se nota en el cómputo. |
 
 **Hallazgos.**
 
@@ -91,6 +91,7 @@ Medidos entre el 2026-11-25 y el 2026-11-27 contra el servicio real (Render grat
 - Un rollback desde el panel, y también "Deploy a specific commit", dejan el auto-deploy en Off sin más aviso que la pantalla de confirmación.
 - El Docker Command de Render se ejecuta sin shell: `&&`, `exec` y `sh -c "..."` no funcionan (con `sleep 90 && exec node ...`, `sleep` recibió `--enable-source-maps` como argumento). Una espera se escribe sin espacios ni comillas, por ejemplo ``node --enable-source-maps -e setTimeout(()=>import(`./dist/server.js`),90000)``.
 - Consumo de Neon medido el 2026-11-26 en la rama de producción: 0.29 CU-horas de las 100 gratuitas y 32 MB de almacenamiento, con cómputo `0.25 ↔ 2 CU`. Cada rama tiene su propio cómputo; se creó una rama `dev`, sin caducidad, para el desarrollo y las pruebas locales.
+- Los minutos de pipeline de Render (500 al mes incluidos) cuentan los builds, y como se despliega en cada commit a `main`, cada merge consume uno, también los de solo documentos. El 2026-12-01 iban 1 de 500; es el contador que se movería primero si hubiera muchos commits.
 
 **Runbook de rollback.**
 

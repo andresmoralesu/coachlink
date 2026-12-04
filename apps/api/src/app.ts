@@ -1,12 +1,12 @@
-// prueba de despliegue con On Commit
 import Fastify, { type FastifyInstance } from "fastify";
 import type { Config } from "./config.js";
 import type { Database } from "./database.js";
 import { healthRoutes } from "./routes/health.js";
 import { readyRoutes } from "./routes/ready.js";
+import { syncRoutes } from "./routes/sync.js";
 
 export type AppOptions = Pick<Config, "logLevel" | "version"> & {
-  database: Pick<Database, "ping">;
+  database: Pick<Database, "ping" | "db">;
   /** Tiempo máximo de la consulta de /ready. Neon puede tardar unos segundos en despertar. */
   readyTimeoutMs?: number;
 };
@@ -22,5 +22,6 @@ export function buildApp(options: AppOptions): FastifyInstance {
     database: options.database,
     timeoutMs: options.readyTimeoutMs ?? 5_000,
   });
+  app.register(syncRoutes, { db: options.database.db });
   return app;
 }

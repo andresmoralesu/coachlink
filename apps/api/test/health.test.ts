@@ -1,12 +1,13 @@
 import { HealthResponse } from "@coachlink/contracts";
 import { afterAll, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
+import { dbNoUsada } from "./helpers.js";
 
 describe("GET /health", () => {
   const app = buildApp({
     logLevel: "silent",
     version: "abc1234",
-    database: { ping: () => Promise.resolve() },
+    database: { ping: () => Promise.resolve(), db: dbNoUsada },
   });
   afterAll(() => app.close());
 

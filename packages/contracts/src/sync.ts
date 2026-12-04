@@ -20,3 +20,27 @@ export const SyncPushRequest = z.object({
 });
 
 export type SyncPushRequest = z.infer<typeof SyncPushRequest>;
+
+/** Cuerpo de las respuestas 400: dice qué campo de qué operación falló. */
+export const InvalidRequestResponse = z.object({
+  error: z.literal("invalid_request"),
+  issues: z.array(z.object({ path: z.string(), message: z.string() })),
+});
+
+export type InvalidRequestResponse = z.infer<typeof InvalidRequestResponse>;
+
+/** Resultado de una operación del lote, en el mismo orden en que se envió. */
+export const SyncPushResult = z.object({
+  deviceOpId: z.uuid(),
+  /** `applied` si se insertó ahora; `duplicate` si ya existía (reintento). */
+  status: z.enum(["applied", "duplicate"]),
+  id: z.uuid(),
+  /** Como texto: un bigint no cabe en un número de JavaScript sin perder precisión. */
+  syncSeq: z.string().regex(/^\d+$/),
+});
+
+export const SyncPushResponse = z.object({
+  results: z.array(SyncPushResult),
+});
+
+export type SyncPushResponse = z.infer<typeof SyncPushResponse>;

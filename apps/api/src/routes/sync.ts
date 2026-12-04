@@ -7,6 +7,7 @@ import {
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import type { Database } from "../database.js";
+import { bloquearCliente } from "../db/client-lock.js";
 
 export interface SyncRoutesOptions {
   db: Database["db"];
@@ -34,6 +35,7 @@ export const syncRoutes: FastifyPluginAsync<SyncRoutesOptions> = async (app, opt
     // Una sola transacción: o entra todo el lote o no entra nada. Las operaciones se
     // insertan una por una y en orden, para que el sync_seq siga el orden del lote.
     const results = await options.db.transaction().execute(async (trx) => {
+      await bloquearCliente(trx, clientId);
       const salida: SyncPushResponse["results"] = [];
       for (const op of body.data.ops) {
         const insertada = await trx

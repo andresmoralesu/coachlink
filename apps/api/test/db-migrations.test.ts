@@ -18,6 +18,7 @@ describe.skipIf(!databaseUrl)("migraciones con Kysely", () => {
     expect((await migrator.migrateToLatest()).error).toBeUndefined();
     expect((await migrator.migrateToLatest()).error).toBeUndefined();
     expect((await migrator.migrateDown()).error).toBeUndefined();
+    expect((await migrator.migrateDown()).error).toBeUndefined();
     const gone = await sql<{
       t: string | null;
     }>`SELECT to_regclass('workout_logs')::text AS t`.execute(db);

@@ -44,3 +44,46 @@ export const SyncPushResponse = z.object({
 });
 
 export type SyncPushResponse = z.infer<typeof SyncPushResponse>;
+
+// Mayor valor de un bigint de Postgres. Se compara como texto para no depender de BigInt:
+// un refine puede ejecutarse aunque la regex haya fallado y BigInt("abc") lanzaría una excepción.
+const MAX_BIGINT = "9223372036854775807";
+
+export const SyncCursor = z
+  .string()
+  .regex(/^(0|[1-9]\d*)$/)
+  .refine(
+    (valor) =>
+      valor.length < MAX_BIGINT.length ||
+      (valor.length === MAX_BIGINT.length && valor <= MAX_BIGINT),
+    {
+      message: "el cursor no cabe en un bigint",
+    },
+  );
+
+export const SyncChangesQuery = z.object({
+  after: SyncCursor.default("0"),
+  limit: z.coerce.number().int().min(1).max(200).default(100),
+});
+
+export const SyncChange = z.object({
+  id: z.uuid(),
+  deviceOpId: z.uuid(),
+  exercise: z.string().min(1).max(100),
+  reps: z.number().int().min(1).max(1000),
+  weightKg: z.number().min(0).max(9999.99),
+  performedAt: z.iso.datetime({ offset: true }),
+  syncSeq: SyncCursor,
+  deletedAt: z.null(),
+});
+
+export const SyncChangesResponse = z.object({
+  changes: z.array(SyncChange),
+  nextCursor: SyncCursor,
+  hasMore: z.boolean(),
+});
+
+export type SyncCursor = z.infer<typeof SyncCursor>;
+export type SyncChangesQuery = z.infer<typeof SyncChangesQuery>;
+export type SyncChange = z.infer<typeof SyncChange>;
+export type SyncChangesResponse = z.infer<typeof SyncChangesResponse>;

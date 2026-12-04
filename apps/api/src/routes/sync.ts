@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
   type InvalidRequestResponse,
+  SyncChangesQuery,
+  type SyncChangesResponse,
   SyncPushRequest,
   type SyncPushResponse,
 } from "@coachlink/contracts";
@@ -81,6 +83,53 @@ export const syncRoutes: FastifyPluginAsync<SyncRoutesOptions> = async (app, opt
     });
 
     const respuesta: SyncPushResponse = { results };
+    return respuesta;
+  });
+
+  app.get("/clients/:clientId/changes", async (request, reply) => {
+    const params = Params.safeParse(request.params);
+    const query = SyncChangesQuery.safeParse(request.query);
+
+    if (!params.success || !query.success) {
+      const issues = [
+        ...(params.success ? [] : params.error.issues),
+        ...(query.success ? [] : query.error.issues),
+      ].map((issue) => ({ path: issue.path.join("."), message: issue.message }));
+      const respuesta: InvalidRequestResponse = { error: "invalid_request", issues };
+      return reply.code(400).send(respuesta);
+    }
+
+    const { clientId } = params.data;
+    const { after, limit } = query.data;
+
+    // Una sola consulta (una sola foto de la base): el lock del POST garantiza que, si una
+    // fila con número n ya está confirmada, las de número menor del cliente también lo están
+    // o se descartaron. Se pide una fila de más para saber si hay otra página sin hacer COUNT.
+    const filas = await options.db
+      .selectFrom("workout_logs")
+      .select(["id", "device_op_id", "exercise", "reps", "weight_kg", "performed_at", "sync_seq"])
+      .where("client_id", "=", clientId)
+      .where("sync_seq", ">", after)
+      .orderBy("sync_seq")
+      .limit(limit + 1)
+      .execute();
+
+    const pagina = filas.slice(0, limit);
+    const respuesta: SyncChangesResponse = {
+      changes: pagina.map((fila) => ({
+        id: fila.id,
+        deviceOpId: fila.device_op_id,
+        exercise: fila.exercise,
+        reps: fila.reps,
+        // Postgres devuelve numeric como texto ("62.50"); el contrato pide un número JSON.
+        weightKg: Number(fila.weight_kg),
+        performedAt: new Date(fila.performed_at).toISOString(),
+        syncSeq: fila.sync_seq,
+        deletedAt: null,
+      })),
+      nextCursor: pagina.at(-1)?.sync_seq ?? after,
+      hasMore: filas.length > limit,
+    };
     return respuesta;
   });
 };

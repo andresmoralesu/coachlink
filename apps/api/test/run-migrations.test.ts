@@ -8,6 +8,8 @@ import { runMigrations } from "../src/db/run-migrations.js";
 
 const url = process.env.DATABASE_URL ?? "";
 const noop = () => undefined;
+/** Migraciones registradas, en orden. Al añadir una a migrator.ts, se añade aquí también. */
+const todas = ["001_workout_logs", "002_sync_seq"];
 
 describe.skipIf(!url)("runMigrations", () => {
   let database: Database;
@@ -24,10 +26,10 @@ describe.skipIf(!url)("runMigrations", () => {
     );
   });
 
-  it("aplica la 001 y una segunda ejecución no hace nada", async () => {
+  it("aplica todas las migraciones y una segunda ejecución no hace nada", async () => {
     const first = await runMigrations(createMigrator(database.db));
     const second = await runMigrations(createMigrator(database.db));
-    expect(first).toEqual(["001_workout_logs"]);
+    expect(first).toEqual(todas);
     expect(second).toEqual([]);
   });
 
@@ -52,7 +54,7 @@ describe.skipIf(!url)("runMigrations", () => {
     expect(rows[0]?.t).toBeNull();
   });
 
-  it("C6: dos arranques simultáneos terminan bien y solo uno aplica la 001", async () => {
+  it("C6: dos arranques simultáneos terminan bien y cada migración se aplica una sola vez", async () => {
     const other = createDatabase(url, noop);
     try {
       for (let round = 0; round < 5; round++) {
@@ -65,7 +67,7 @@ describe.skipIf(!url)("runMigrations", () => {
         ]);
         expect(results.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
         const applied = results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
-        expect(applied).toEqual(["001_workout_logs"]);
+        expect(applied).toEqual(todas);
       }
     } finally {
       await other.close();

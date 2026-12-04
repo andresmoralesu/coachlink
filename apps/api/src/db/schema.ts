@@ -10,6 +10,7 @@ export interface WorkoutLogsTable {
   performed_at: Date;
   updated_at: Generated<Date>;
   deleted_at: Date | null;
+  sync_seq: Generated<string>;
 }
 
 export interface DatabaseSchema {

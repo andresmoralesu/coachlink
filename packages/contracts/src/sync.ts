@@ -82,3 +82,8 @@ export const SyncChangesResponse = z.object({
   nextCursor: SyncCursor,
   hasMore: z.boolean(),
 });
+
+export type SyncCursor = z.infer<typeof SyncCursor>;
+export type SyncChangesQuery = z.infer<typeof SyncChangesQuery>;
+export type SyncChange = z.infer<typeof SyncChange>;
+export type SyncChangesResponse = z.infer<typeof SyncChangesResponse>;

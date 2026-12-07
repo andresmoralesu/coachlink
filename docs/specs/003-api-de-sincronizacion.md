@@ -1,6 +1,6 @@
 # Spec 003: API de sincronización (fase 2)
 
-**Estado:** aprobada el 2026-12-02
+**Estado:** verificada el 2026-12-07 (aprobada el 2026-12-02)
 **Fecha:** 2026-12-02
 **Depende de:** spec 002 (persistencia y migraciones), ADR-0007 (acceso a datos)
 
@@ -83,27 +83,43 @@ CREATE INDEX IF NOT EXISTS workout_logs_client_seq_idx
 ## Riesgos y preguntas abiertas
 
 - **Sin autenticación en un servicio público.** Cualquiera puede leer o escribir los registros de un `clientId` que conozca. Mitigación por ahora: las pruebas se hacen con usuarios y datos de prueba, que no son reales (C11). Cuando la aplicación esté desplegada y lista para usuarios finales, hay que hacer la spec de autenticación y autorización para proteger sus datos. Hasta que esa spec esté cumplida, no se guardan datos reales.
-- **Mismo `deviceOpId` con contenido distinto.** El servidor conserva la primera versión y responde `duplicate` sin comparar. Una divergencia silenciosa es posible. Alternativa: comparar y responder 409. Pendiente de decidir.
-- **Formato de error.** Se reutiliza el de la API actual; si no hay uno definido, se fija en la implementación y se anota aquí.
+- **Mismo `deviceOpId` con contenido distinto.** El servidor conserva la primera versión y responde `duplicate` sin comparar, así que un cliente que reutilice un id con otro contenido no recibe aviso. Decidido el 2026-12-07: se acepta como límite conocido de esta spec; la spec 004 decidirá entre responder 409 o modelar la corrección con filas nuevas (ver "Correcciones").
+- **Formato de error.** Resuelto en la implementación: la validación responde `{ "error": "invalid_request", "issues": [{ "path", "message" }] }` y los fallos internos `{ "error": "internal_error" }`, sin filtrar detalles. Ver en las desviaciones los formatos que coexisten.
 - **Correcciones.** Se referenciarán por `deviceOpId`, que es el identificador que el cliente conoce incluso sin conexión. Se decide en la spec que las introduzca.
 - **Coste del lock por cliente.** Se espera despreciable con una instancia y transacciones de milisegundos; C5 comprueba la corrección, no el rendimiento.
 
 ## Registro de verificación
 
+Verificada el 2026-12-07. "Producción" indica una comprobación manual contra el servicio real (`coachlink-api.onrender.com`) con el `clientId` de prueba `99999999-9999-4999-8999-999999999999`.
+
 | Criterio | Estado | Evidencia |
 | -------- | ------ | --------- |
-| C1 | Pendiente | |
-| C2 | Pendiente | |
-| C3 | Pendiente | |
-| C4 | Pendiente | |
-| C5 | Pendiente | |
-| C6 | Pendiente | |
-| C7 | Pendiente | |
-| C8 | Pendiente | |
-| C9 | Pendiente | |
-| C10 | Pendiente | |
-| C11 | Pendiente | |
+| C1 | Verificado | PR #37 (`e938f8e`): `migration-002-sync-seq.test.ts` ("da un sync_seq distinto a las filas que ya existían"; revertir la 002 quita columna e índice sin tocar datos). Aplicada en Neon (rama `coachlink`) el 2026-12-04: `kysely_migration` muestra `002`. |
+| C2 | Verificado | PR #37: test "el INSERT con las columnas de la 001 sigue funcionando y recibe sync_seq". |
+| C3 | Verificado | PR #38 (`fa5bc61`): `sync-contract.test.ts` (22 tests: lote vacío, 101 operaciones, `deviceOpId` no uuid, ejercicio vacío o de 101 caracteres, `reps` en 0, 1001 o decimales, peso negativo, de 10000 o como texto, fechas sin zona horaria) y `sync-push-validation.test.ts` (400 sin tocar la base de datos, 101 operaciones, `clientId` no uuid, campo que falló). Producción, 2026-12-04: un `deviceOpId` mal formado respondió 400. |
+| C4 | Verificado | PR #38: `sync-push.test.ts` (applied en el mismo orden; repetir el lote devuelve `duplicate` con los mismos `id` y `syncSeq` sin añadir filas; lote mixto; `deviceOpId` repetido dentro del lote; mismo id en otro cliente). Producción, 2026-12-04: `applied` y después `duplicate`, una sola fila en Neon; tras desplegar el lock (#39), un reintento devolvió `duplicate` con `syncSeq` `1`. |
+| C5 | Verificado | PR #39 (`31601ff`) y #40 (`1efc891`): `sync-order.test.ts` (premisa medida: sin lock una fila confirmada tarde queda por detrás del cursor; la ruta espera el lock del cliente; el lock es por cliente) y `sync-stress.test.ts` (20 escritores con lotes de 20 y un lector que recorre el GET con el cursor ve las 2000 filas, una vez cada una). Contra mutación: sin el lock, 5 de 5 corridas fallan (1972 a 1999 de 2000 filas); con el lock, 5 de 5 pasan. Ver desviación 1. |
+| C6 | Verificado | PR #40 y PR #41 (`4943e23`): `sync-changes.test.ts` (forma completa con `updatedAt`, orden por `syncSeq` y no por `performedAt`) y `sync-changes-contract.test.ts`. Producción, 2026-12-07: JSON crudo con `syncSeq` como string, `weightKg` como número, fechas en UTC, `updatedAt` y `deletedAt` nulo. Ver desviación 2. |
+| C7 | Verificado | PR #40: recorrido por páginas sin perder ni repetir, exactamente `limit` filas da `hasMore` falso, sin filas `nextCursor` conserva el `after`, no aparecen filas de otro cliente. Producción, 2026-12-07: `limit=2` da las páginas con `syncSeq` 1 y 4 (`hasMore` verdadero) y después 5 (`hasMore` falso). Ver desviación 4. |
+| C8 | Verificado | PR #40: 400 con `after` `abc`, `-1` y mayor que el máximo de `bigint`, `limit` 0 y 201, y `clientId` no uuid; el contrato cubre además `1.5`, `01` y `" 5"`. Producción, 2026-12-07: `?after=abc` y `?limit=201` responden 400 con `invalid_request`. |
+| C9 | Verificado | PR #38, #40 y #41: el contrato acepta todo peso con dos decimales de 0 a 300 kg y los extremos 0.01 y 9999.99, y rechaza 62.555, 62.501, 0.005, 0.001, -1, 10000 y texto; `sync-changes.test.ts` escribe y lee de vuelta, contra la base de datos, los múltiplos de 0.25 de 0 a 300 más 0.01 y 9999.99 (1203 pesos) y comprueba que son idénticos. La conversión de `numeric` a número está en un solo punto, la ruta GET. Producción: 62.5 y 60 llegan como números. Ver desviación 3. |
+| C10 | Verificado | PR #37: la 002 se aplica al arrancar en Render y `kysely_migration` en Neon muestra `002`. Despliegues posteriores (#38 a #41) sin migraciones pendientes (`"applied":[]` y "migraciones al día"). POST y GET reales con el `clientId` de prueba (ver C4 y C6). CI y Smoke en verde en cada PR. El fail-fast no se volvió a provocar en producción: lo cubre `run-migrations.test.ts` en CI. |
+| C11 | Verificado | PR #38: el README incluye en "Límites conocidos" que la API no tiene autenticación y que solo debe contener datos de prueba. |
 
 ## Desviaciones y hallazgos
 
-_Se rellena al cerrar la spec._
+1. **C5, cómo se verificó.** La spec pedía 20 escritores con conexiones separadas y repetir 5 veces. Se verificó con tres pruebas deterministas que fuerzan el entrelazado a mano (una prueba probabilística puede pasar por azar sin el lock) y con una prueba de estrés de 20 escritores con lotes de 20 que usa el pool de la propia API y el GET como lector. La primera versión del estrés, con una operación por petición y 200 filas, casi no detectaba el problema sin el lock (como mucho 1 corrida de 5); con lotes de 20 y 2000 filas, 5 de 5. Las 5 repeticiones se hicieron a mano en la comprobación contra mutación; en CI corre una vez.
+2. **C6, `updatedAt` omitido.** El contrato inicial de la respuesta se escribió sin `updatedAt` y los tests se basaron en él, así que nada lo detectó hasta comparar cada criterio con los tests reales antes de cerrar. Se corrigió en el PR #41. Lección: derivar el contrato del texto del criterio y no de un resumen.
+3. **C9, ida y vuelta.** Había un barrido del esquema de validación, pero no el de lectura y escritura contra la base de datos que pide el criterio. Se añadió en el PR #41; ya se cumplía, solo faltaba la evidencia.
+4. **C7, cobertura.** La paginación se probó con 5 filas y `limit` 2 (la spec decía 10 y 3), y el aislamiento entre clientes va en un test aparte, no con los dos clientes intercalados en el recorrido.
+5. **Hallazgo, el rollback no es viable.** La imagen anterior (solo la 001) se niega a migrar una base con la 002 aplicada: el migrador exige que toda migración ya ejecutada exista en el código. Una vez aplicada la 002, volver desde el panel de Render a una versión previa no funciona; se avanza hacia adelante. Test: "la imagen anterior (solo 001) no migra contra una base con la 002 ya aplicada". Anotado en el runbook del ADR-0004.
+6. **Hallazgo, huecos en `sync_seq`.** Los reintentos `duplicate` consumen números de la secuencia (`ON CONFLICT DO NOTHING` pide el número antes de descubrir el conflicto). En producción, los números 2 y 3 quedaron sin fila tras dos reintentos. Es el comportamiento esperado de la spec.
+7. **Hallazgo, formato de error.** Coexisten tres formas: `invalid_request` con `issues` en la validación, `internal_error` en los fallos internos y el formato nativo de Fastify para un JSON malformado. Además, el mensaje de un `after` inválido expone la expresión regular interna. Unificar la convención y pulir los mensajes queda pendiente.
+8. **Hallazgo operativo, CI.** Duración observada de `verify` entre 40 s y 1 m 10 s. El 2026-12-02 una incidencia de GitHub Actions dejó el PR #36 sin checks durante dos días; se resolvió cerrando y reabriendo el PR.
+
+## Pendiente tras esta spec
+
+- Spec 004: correcciones como filas nuevas que referencian el `deviceOpId`, y qué hacer con un `deviceOpId` repetido con contenido distinto (409 o corrección).
+- Migración "contract" que elimina el índice `workout_logs_sync_idx` sobre `updated_at`.
+- Spec de autenticación y autorización, requisito previo de cualquier despliegue con usuarios reales.
+- Limpiar las 3 filas de prueba del cliente `99999999-9999-4999-8999-999999999999` en Neon, con un borrado acordado antes.

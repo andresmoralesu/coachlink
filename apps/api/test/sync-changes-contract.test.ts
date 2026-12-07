@@ -8,6 +8,7 @@ const cambio = {
   reps: 8,
   weightKg: 62.5,
   performedAt: "2026-12-04T15:00:00.000Z",
+  updatedAt: "2026-12-04T15:00:00.000Z",
   syncSeq: "12",
   deletedAt: null,
 };
@@ -43,6 +44,12 @@ describe("SyncChangesQuery (C7, C8)", () => {
 describe("SyncChangesResponse (C6)", () => {
   it("acepta un cambio con el formato de la API", () => {
     expect(SyncChange.safeParse(cambio).success).toBe(true);
+  });
+
+  it("exige updatedAt como fecha ISO", () => {
+    const { updatedAt: _omitido, ...sinUpdatedAt } = cambio;
+    expect(SyncChange.safeParse(sinUpdatedAt).success).toBe(false);
+    expect(SyncChange.safeParse({ ...cambio, updatedAt: "ayer" }).success).toBe(false);
   });
 
   it("exige deletedAt en null en esta versión", () => {

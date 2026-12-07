@@ -107,7 +107,16 @@ export const syncRoutes: FastifyPluginAsync<SyncRoutesOptions> = async (app, opt
     // o se descartaron. Se pide una fila de más para saber si hay otra página sin hacer COUNT.
     const filas = await options.db
       .selectFrom("workout_logs")
-      .select(["id", "device_op_id", "exercise", "reps", "weight_kg", "performed_at", "sync_seq"])
+      .select([
+        "id",
+        "device_op_id",
+        "exercise",
+        "reps",
+        "weight_kg",
+        "performed_at",
+        "updated_at",
+        "sync_seq",
+      ])
       .where("client_id", "=", clientId)
       .where("sync_seq", ">", after)
       .orderBy("sync_seq")
@@ -124,6 +133,7 @@ export const syncRoutes: FastifyPluginAsync<SyncRoutesOptions> = async (app, opt
         // Postgres devuelve numeric como texto ("62.50"); el contrato pide un número JSON.
         weightKg: Number(fila.weight_kg),
         performedAt: new Date(fila.performed_at).toISOString(),
+        updatedAt: new Date(fila.updated_at).toISOString(),
         syncSeq: fila.sync_seq,
         deletedAt: null,
       })),

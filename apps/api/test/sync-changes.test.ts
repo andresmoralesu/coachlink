@@ -76,6 +76,9 @@ describe.skipIf(!url)("GET /clients/:clientId/changes", () => {
       performedAt: "2026-12-04T15:00:00.000Z",
       deletedAt: null,
     });
+    const actualizado = changes[0]?.updatedAt ?? "";
+    expect(actualizado).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    expect(Math.abs(Date.now() - Date.parse(actualizado))).toBeLessThan(5 * 60_000);
     expect(hasMore).toBe(false);
     expect(nextCursor).toBe(changes[0]?.syncSeq);
   });
@@ -171,5 +174,27 @@ describe.skipIf(!url)("GET /clients/:clientId/changes", () => {
     const { changes } = await leerOk(cliente);
 
     expect(changes.map((c) => c.weightKg)).toEqual([62.5, 0.01, 9999.99]);
+  });
+
+  it("C9: todos los múltiplos de 0.25 de 0 a 300 y los extremos vuelven idénticos", async () => {
+    const pesos = [...Array.from({ length: 1201 }, (_, i) => i * 0.25), 0.01, 9999.99];
+    for (let desde = 0; desde < pesos.length; desde += 100) {
+      const lote = pesos
+        .slice(desde, desde + 100)
+        .map((weightKg, k) => op(desde + k + 1, { weightKg }));
+      await enviar(cliente, lote);
+    }
+
+    const leidos: number[] = [];
+    let cursor = "0";
+    let hayMas = true;
+    while (hayMas) {
+      const pagina = await leerOk(cliente, `?after=${cursor}&limit=200`);
+      leidos.push(...pagina.changes.map((c) => c.weightKg));
+      cursor = pagina.nextCursor;
+      hayMas = pagina.hasMore;
+    }
+
+    expect(leidos).toEqual(pesos);
   });
 });

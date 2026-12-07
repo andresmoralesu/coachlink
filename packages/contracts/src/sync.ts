@@ -73,6 +73,7 @@ export const SyncChange = z.object({
   reps: z.number().int().min(1).max(1000),
   weightKg: z.number().min(0).max(9999.99),
   performedAt: z.iso.datetime({ offset: true }),
+  updatedAt: z.iso.datetime({ offset: true }),
   syncSeq: SyncCursor,
   deletedAt: z.null(),
 });

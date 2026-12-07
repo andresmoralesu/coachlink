@@ -1,7 +1,7 @@
 # ADR-0004: Hosting — Render (API) + Neon (Postgres), ambos en plan gratuito
 
 - Estado: aceptado (verificación de la fase 0 completa; ver "Resultados de la verificación"; el coste $0 tras una semana queda como verificación diferida)
-- Fecha: 2026-11-20 (reemplaza la propuesta del 2026-11-18, que elegía Render de pago); enmendado y aceptado el 2026-11-27 con los resultados medidos
+- Fecha: 2026-11-20 (reemplaza la propuesta del 2026-11-18, que elegía Render de pago); enmendado y aceptado el 2026-11-27 con los resultados medidos; enmendado el 2026-12-07 con el resultado de la primera migración aditiva (spec 003)
 - Evidencia: sección "Evidencia" al final de este archivo (precios y límites con fecha; se actualiza sin tocar la decisión)
 
 **Decisión: la API corre en un servicio web gratuito de Render, empaquetada en Docker para mantener la portabilidad, y Postgres en el plan gratuito de Neon, ambos en Ohio (us-east-2 en Neon). El auto-deploy de Render se configura en "On Commit" (con "After CI Checks Pass" se midió un bloqueo con la prueba posterior); la compuerta es el PR con `verify` obligatorio y una prueba posterior verifica producción. Se pasa a un plan de pago cuando se cumpla uno de los umbrales de "qué me haría cambiar de opinión".**
@@ -36,7 +36,7 @@ Los webhooks de Render (`deploy_ended`) podrían disparar la prueba sin sondeo, 
 - **El health check de la API no debe consultar la base de datos.** Render lo llama cada ~5 s (visto en los logs); si tocara Neon, el cómputo nunca escalaría a cero y los 100 CU-hours se agotarían antes de fin de mes (con 0.25 CU serían unas 400 horas de las ~730 del mes; el tamaño mínimo es 0.25 CU, verificado en el panel de Neon).
 - **Ese diseño tiene un punto ciego:** un deploy con `DATABASE_URL` mala o con una migración rota responde 200 en `/health`, pasa el health check y sale a producción roto. La mitigación es la prueba posterior al deploy sobre `/ready` descrita arriba (poco frecuente, así que no mantiene despierta a Neon); si falla, GitHub te notifica y haces rollback.
 - **El orden de esa prueba no es obvio:** necesita el sondeo por `version` para no dar un falso verde, y Render no debe esperarla: con After CI Checks Pass se midió un bloqueo mutuo, y con On Commit desaparece.
-- **El rollback de código no revierte el esquema de la base.** Con datos reales, las migraciones deben ser compatibles hacia atrás (patrón expand/contract: añadir, migrar y solo después quitar). Es una dependencia del ADR de base de datos y ORM. Además, un rollback hecho desde el panel de Render desactiva el auto-deploy: hay que reactivarlo después.
+- **El rollback de código no revierte el esquema de la base.** Con datos reales, las migraciones deben ser compatibles hacia atrás (patrón expand/contract: añadir, migrar y solo después quitar). Es una dependencia del ADR de base de datos y ORM. La compatibilidad del SQL no basta: con migraciones al arrancar y fail-fast, una versión anterior a una migración ya aplicada se niega a arrancar (ver Resultados, 2026-12-07). Además, un rollback hecho desde el panel de Render desactiva el auto-deploy: hay que reactivarlo después.
 - **Restauración limitada:** Neon gratis conserva 6 horas de historial y 1 snapshot manual. Una migración mala que descubras al día siguiente no se restaura con instant restore: toma el snapshot (o un `pg_dump`) antes de cada migración riesgosa.
 - Una demo pública que tarda cerca de 1 minuto en responder da mala impresión a quien la revise: la pantalla inicial debe mostrar un estado de "despertando el servidor".
 - Si se agota un límite mensual de Neon, el cómputo se suspende hasta el mes siguiente.
@@ -68,6 +68,8 @@ Los webhooks de Render (`deploy_ended`) podrían disparar la prueba sin sondeo, 
 | 24 horas con el health check activo; éxito: el cómputo de Neon consume menos de 3.3 CU-hours al día (100 entre 30) y los eventos de arranque y apagado del servicio en el panel de Render muestran si los health checks lo mantienen despierto (confirma que el panel registra el apagado) | Fase 5 | Operación con logs y métricas      |
 | Restauración de prueba en Neon: snapshot manual e instant restore a un punto de las últimas 6 horas; éxito: los datos vuelven al estado esperado, con el tiempo anotado                                                                                                                    | Fase 5 | Datos que restaurar                |
 
+La primera fila se ejercitó el 2026-12-07 con la migración 002 de la spec 003: resultado parcial, ver "Resultados de la verificación".
+
 ## Resultados de la verificación
 
 Medidos entre el 2026-11-25 y el 2026-12-01 contra el servicio real (Render gratis, Ohio, y Neon gratis, us-east-2).
@@ -82,6 +84,7 @@ Medidos entre el 2026-11-25 y el 2026-12-01 contra el servicio real (Render grat
 | 3. Arranque lento | Superada | Con un Docker Command que esperaba 90 s antes de arrancar, la versión anterior sirvió sin interrupciones (sondeo cada 5 s, sin errores ni respuestas vacías), Render aceptó el deploy, la versión nueva llegó a producción ~2.5 min después del clic y la prueba posterior esperó hasta ver la versión nueva y terminó en verde después del cambio. |
 | Arranque en frío repetido | Superada | Tres mediciones consistentes (~12.5 s en `/health`; ver Consecuencias), la última tras una noche sin tráfico. |
 | Coste $0 tras una semana en producción (C11 de la spec 001) | Superada | Medido el 2026-12-01, a una semana de crear la rama de Neon (2026-11-24). Render: plan Hobby sin tarjeta guardada; factura de noviembre pagada con total $0.00; diciembre hasta la fecha $0.00 y proyección $0.00; 1.17 de 750 horas de instancia gratuita, 1 de 500 minutos de pipeline y 0 MB de 5 GB de ancho de banda. Neon: plan Free; 0.1 CU-horas en el periodo actual (el periodo se reinició el 2026-11-30; unas 0.6 CU-horas como máximo desde la creación del proyecto) frente a las 100 gratuitas, y 32.18 MB de almacenamiento. Migrar al arrancar (desde el 2026-11-30) no se nota en el cómputo. |
+| Migración aditiva y rollback (diferida de la fase 1) | Parcial: el esquema es compatible, el rollback no | Spec 003, PR #37 (2026-12-04): la 002 añadió `sync_seq` sin romper el SQL de la versión anterior (C2: su `INSERT` sigue funcionando). Pero la imagen anterior, que solo conoce la 001, no migra contra una base con la 002 aplicada: el migrador de Kysely falla si una migración ya ejecutada falta en el código, y el arranque falla de inmediato. Caracterizado con un test (`migration-002-sync-seq.test.ts`); no se ejecutó un rollback real en Render. |
 
 **Hallazgos.**
 
@@ -92,13 +95,15 @@ Medidos entre el 2026-11-25 y el 2026-12-01 contra el servicio real (Render grat
 - El Docker Command de Render se ejecuta sin shell: `&&`, `exec` y `sh -c "..."` no funcionan (con `sleep 90 && exec node ...`, `sleep` recibió `--enable-source-maps` como argumento). Una espera se escribe sin espacios ni comillas, por ejemplo ``node --enable-source-maps -e setTimeout(()=>import(`./dist/server.js`),90000)``.
 - Consumo de Neon medido el 2026-11-26 en la rama de producción: 0.29 CU-horas de las 100 gratuitas y 32 MB de almacenamiento, con cómputo `0.25 ↔ 2 CU`. Cada rama tiene su propio cómputo; se creó una rama `dev`, sin caducidad, para el desarrollo y las pruebas locales.
 - Los minutos de pipeline de Render (500 al mes incluidos) cuentan los builds, y como se despliega en cada commit a `main`, cada merge consume uno, también los de solo documentos. El 2026-12-01 iban 1 de 500; es el contador que se movería primero si hubiera muchos commits.
+- Con migraciones al arrancar y fail-fast, el rollback desde el panel solo es posible hacia versiones que conozcan todas las migraciones ya aplicadas. Hacia una versión anterior a una migración aplicada, la versión vieja se niega a arrancar; por la prueba 1 se espera que el servicio siga sirviendo la versión actual, pero no está medido. Se avanza con un `git revert` y un PR: unos 5 minutos estimados (CI más despliegue) frente a los 35 s del rollback del panel. Alternativas no adoptadas: un migrador que tolere migraciones desconocidas, o migrar fuera del arranque.
 
 **Runbook de rollback.**
 
 1. Render, Events: en una entrada "Deploy live for <SHA bueno>", pulsar Rollback y, en la pantalla de confirmación, "Rollback to this deploy" (sin ese último clic no pasa nada).
 2. Comprobar `/health` (campo `version`) y `/ready`.
 3. Settings, Auto-Deploy: volver a On Commit (el rollback lo deja en Off).
-4. Para volver adelante, un commit nuevo con el arreglo (o Manual Deploy, Deploy latest commit).
+4. Si la versión a la que quieres volver es anterior a una migración que ya está aplicada en Neon, no uses el rollback del panel: esa versión no arrancaría. Avanza con un `git revert` del cambio, un PR y el despliegue normal (unos 5 minutos).
+5. Para volver adelante, un commit nuevo con el arreglo (o Manual Deploy, Deploy latest commit).
 
 ## Evidencia
 

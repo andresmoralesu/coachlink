@@ -46,7 +46,8 @@ describe.skipIf(!databaseUrl)("migración 002: sync_seq", () => {
       await insertarComoEn001();
     }
 
-    const result = await createMigrator(db).migrateToLatest();
+    // Hasta la 002 y no hasta la última: las migraciones posteriores tienen su propio test.
+    const result = await createMigrator(db).migrateTo("002_sync_seq");
 
     expect(result.error).toBeUndefined();
     expect(result.results?.map((r) => r.migrationName)).toEqual(["002_sync_seq"]);
@@ -74,7 +75,7 @@ describe.skipIf(!databaseUrl)("migración 002: sync_seq", () => {
   });
 
   it("la imagen anterior (solo 001) no migra contra una base con la 002 ya aplicada", async () => {
-    expect((await createMigrator(db).migrateToLatest()).error).toBeUndefined();
+    expect((await createMigrator(db).migrateTo("002_sync_seq")).error).toBeUndefined();
 
     const result = await createMigrator(db, only001).migrateToLatest();
 
@@ -83,7 +84,7 @@ describe.skipIf(!databaseUrl)("migración 002: sync_seq", () => {
   });
 
   it("revertir la 002 quita la columna y el índice sin tocar los datos", async () => {
-    expect((await createMigrator(db).migrateToLatest()).error).toBeUndefined();
+    expect((await createMigrator(db).migrateTo("002_sync_seq")).error).toBeUndefined();
     await insertarComoEn001();
 
     expect((await createMigrator(db).migrateDown()).error).toBeUndefined();

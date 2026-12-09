@@ -20,9 +20,21 @@ export const LogOp = z.object({
 export type LogOp = z.infer<typeof LogOp>;
 
 /** Cuerpo de POST /clients/:clientId/logs: de 1 a 100 operaciones por petición. */
-export const SyncPushRequest = z.object({
-  ops: z.array(LogOp).min(1).max(100),
-});
+export const SyncPushRequest = z
+  .object({
+    ops: z.array(LogOp).min(1).max(100),
+  })
+  .superRefine((cuerpo, ctx) => {
+    for (const [indice, op] of cuerpo.ops.entries()) {
+      if (op.correctsDeviceOpId === op.deviceOpId) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["ops", indice, "correctsDeviceOpId"],
+          message: "una operación no puede corregirse a sí misma",
+        });
+      }
+    }
+  });
 
 export type SyncPushRequest = z.infer<typeof SyncPushRequest>;
 
@@ -81,6 +93,8 @@ export const SyncChange = z.object({
   updatedAt: z.iso.datetime({ offset: true }),
   syncSeq: SyncCursor,
   deletedAt: z.null(),
+  /** El deviceOpId de la operación que esta corrige, o null si no corrige ninguna. */
+  correctsDeviceOpId: z.uuid().nullable(),
 });
 
 export const SyncChangesResponse = z.object({

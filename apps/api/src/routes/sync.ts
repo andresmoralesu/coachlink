@@ -17,7 +17,17 @@ export interface SyncRoutesOptions {
 
 const Params = z.object({ clientId: z.uuid() });
 
-/** Rutas de sincronización (spec 003). */
+/** La operación que se quiere corregir no existe para este cliente (spec 004, C9). */
+class CorreccionInvalida extends Error {
+  readonly indice: number;
+
+  constructor(indice: number) {
+    super("la operación corregida no existe para este cliente");
+    this.indice = indice;
+  }
+}
+
+/** Rutas de sincronización (specs 003 y 004). */
 export const syncRoutes: FastifyPluginAsync<SyncRoutesOptions> = async (app, options) => {
   app.post("/clients/:clientId/logs", async (request, reply) => {
     const params = Params.safeParse(request.params);
@@ -36,53 +46,84 @@ export const syncRoutes: FastifyPluginAsync<SyncRoutesOptions> = async (app, opt
 
     // Una sola transacción: o entra todo el lote o no entra nada. Las operaciones se
     // insertan una por una y en orden, para que el sync_seq siga el orden del lote.
-    const results = await options.db.transaction().execute(async (trx) => {
-      await bloquearCliente(trx, clientId);
-      const salida: SyncPushResponse["results"] = [];
-      for (const op of body.data.ops) {
-        const insertada = await trx
-          .insertInto("workout_logs")
-          .values({
-            id: randomUUID(),
-            client_id: clientId,
-            device_op_id: op.deviceOpId,
-            exercise: op.exercise,
-            reps: op.reps,
-            weight_kg: op.weightKg,
-            performed_at: new Date(op.performedAt),
-          })
-          .onConflict((oc) => oc.columns(["client_id", "device_op_id"]).doNothing())
-          .returning(["id", "sync_seq"])
-          .executeTakeFirst();
+    // Si una corrección apunta a algo que no existe, se lanza CorreccionInvalida: eso
+    // deshace la transacción entera y se devuelve como valor para responder 400.
+    const resultado = await options.db
+      .transaction()
+      .execute(async (trx) => {
+        await bloquearCliente(trx, clientId);
+        const salida: SyncPushResponse["results"] = [];
+        for (const [indice, op] of body.data.ops.entries()) {
+          // El lock del cliente ya está tomado, así que lo que se ve aquí (incluidas las
+          // operaciones anteriores del mismo lote) no puede cambiar hasta el commit.
+          if (op.correctsDeviceOpId !== null) {
+            const corregida = await trx
+              .selectFrom("workout_logs")
+              .select("id")
+              .where("client_id", "=", clientId)
+              .where("device_op_id", "=", op.correctsDeviceOpId)
+              .executeTakeFirst();
+            if (!corregida) throw new CorreccionInvalida(indice);
+          }
 
-        if (insertada) {
+          const insertada = await trx
+            .insertInto("workout_logs")
+            .values({
+              id: randomUUID(),
+              client_id: clientId,
+              device_op_id: op.deviceOpId,
+              exercise: op.exercise,
+              reps: op.reps,
+              weight_kg: op.weightKg,
+              performed_at: new Date(op.performedAt),
+              corrects_device_op_id: op.correctsDeviceOpId,
+            })
+            .onConflict((oc) => oc.columns(["client_id", "device_op_id"]).doNothing())
+            .returning(["id", "sync_seq"])
+            .executeTakeFirst();
+
+          if (insertada) {
+            salida.push({
+              deviceOpId: op.deviceOpId,
+              status: "applied",
+              id: insertada.id,
+              syncSeq: insertada.sync_seq,
+            });
+            continue;
+          }
+
+          // Ya existía (reintento): se devuelve lo que se guardó la primera vez.
+          const existente = await trx
+            .selectFrom("workout_logs")
+            .select(["id", "sync_seq"])
+            .where("client_id", "=", clientId)
+            .where("device_op_id", "=", op.deviceOpId)
+            .executeTakeFirstOrThrow();
           salida.push({
             deviceOpId: op.deviceOpId,
-            status: "applied",
-            id: insertada.id,
-            syncSeq: insertada.sync_seq,
+            status: "duplicate",
+            id: existente.id,
+            syncSeq: existente.sync_seq,
           });
-          continue;
         }
+        return salida;
+      })
+      .catch((error: unknown) => {
+        if (error instanceof CorreccionInvalida) return error;
+        throw error;
+      });
 
-        // Ya existía (reintento): se devuelve lo que se guardó la primera vez.
-        const existente = await trx
-          .selectFrom("workout_logs")
-          .select(["id", "sync_seq"])
-          .where("client_id", "=", clientId)
-          .where("device_op_id", "=", op.deviceOpId)
-          .executeTakeFirstOrThrow();
-        salida.push({
-          deviceOpId: op.deviceOpId,
-          status: "duplicate",
-          id: existente.id,
-          syncSeq: existente.sync_seq,
-        });
-      }
-      return salida;
-    });
+    if (resultado instanceof CorreccionInvalida) {
+      const respuesta: InvalidRequestResponse = {
+        error: "invalid_request",
+        issues: [
+          { path: `ops.${resultado.indice}.correctsDeviceOpId`, message: resultado.message },
+        ],
+      };
+      return reply.code(400).send(respuesta);
+    }
 
-    const respuesta: SyncPushResponse = { results };
+    const respuesta: SyncPushResponse = { results: resultado };
     return respuesta;
   });
 
@@ -116,6 +157,7 @@ export const syncRoutes: FastifyPluginAsync<SyncRoutesOptions> = async (app, opt
         "performed_at",
         "updated_at",
         "sync_seq",
+        "corrects_device_op_id",
       ])
       .where("client_id", "=", clientId)
       .where("sync_seq", ">", after)
@@ -136,6 +178,7 @@ export const syncRoutes: FastifyPluginAsync<SyncRoutesOptions> = async (app, opt
         updatedAt: new Date(fila.updated_at).toISOString(),
         syncSeq: fila.sync_seq,
         deletedAt: null,
+        correctsDeviceOpId: fila.corrects_device_op_id,
       })),
       nextCursor: pagina.at(-1)?.sync_seq ?? after,
       hasMore: filas.length > limit,

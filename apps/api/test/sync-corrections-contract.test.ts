@@ -144,3 +144,28 @@ describe("contrato del 409 device_op_conflict (spec 004)", () => {
     expect(aceptado(cuerpo)).toBe(false);
   });
 });
+
+describe("una operación no puede corregirse a sí misma (spec 004, C9)", () => {
+  it("rechaza correctsDeviceOpId igual al deviceOpId de la misma operación", () => {
+    const resultado = SyncPushRequest.safeParse({ ops: [op({ correctsDeviceOpId: ID })] });
+
+    expect(resultado.success).toBe(false);
+  });
+
+  it("señala el campo de la operación concreta dentro del lote", () => {
+    const resultado = SyncPushRequest.safeParse({
+      ops: [op(), op({ deviceOpId: OTRO_ID, correctsDeviceOpId: OTRO_ID })],
+    });
+
+    expect(resultado.success).toBe(false);
+    expect(resultado.error?.issues.map((i) => i.path.join("."))).toEqual([
+      "ops.1.correctsDeviceOpId",
+    ]);
+  });
+
+  it("acepta una corrección que apunta a otra operación", () => {
+    expect(SyncPushRequest.safeParse({ ops: [op({ correctsDeviceOpId: OTRO_ID })] }).success).toBe(
+      true,
+    );
+  });
+});

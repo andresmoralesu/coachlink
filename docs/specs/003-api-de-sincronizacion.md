@@ -71,7 +71,7 @@ CREATE INDEX IF NOT EXISTS workout_logs_client_seq_idx
 **Flujo del `POST`**, en una sola transacción:
 
 1. `SELECT pg_advisory_xact_lock(hashtextextended(<clientId>, 0))`.
-2. Por cada operación, en orden y una por una (no en un `INSERT` multifila, donde el orden de reparto de números no está garantizado): `INSERT ... ON CONFLICT (client_id, device_op_id) DO NOTHING RETURNING id, sync_seq`. Si no devuelve fila, se lee la existente y la operación es `duplicate`.
+2. Por cada operación, en orden y una por una (no en un `INSERT` multifila, donde el orden de reparto de números no está garantizado): `INSERT ... ON CONFLICT (client_id, device_op_id) DO NOTHING RETURNING id, sync_seq`. Si no devuelve fila, se lee la existente y la operación es `duplicate` (desde la spec 004 se compara además el contenido; si difiere, es un conflicto).
 3. El `id` de cada fila lo genera el servidor. El identificador que conoce el cliente es `deviceOpId`.
 
 **Flujo del `GET`.** `SELECT ... WHERE client_id = $1 AND sync_seq > $2 ORDER BY sync_seq LIMIT n + 1`. Si llegan `n + 1` filas, `hasMore` es verdadero y se descarta la sobrante.
@@ -83,7 +83,7 @@ CREATE INDEX IF NOT EXISTS workout_logs_client_seq_idx
 ## Riesgos y preguntas abiertas
 
 - **Sin autenticación en un servicio público.** Cualquiera puede leer o escribir los registros de un `clientId` que conozca. Mitigación por ahora: las pruebas se hacen con usuarios y datos de prueba, que no son reales (C11). Cuando la aplicación esté desplegada y lista para usuarios finales, hay que hacer la spec de autenticación y autorización para proteger sus datos. Hasta que esa spec esté cumplida, no se guardan datos reales.
-- **Mismo `deviceOpId` con contenido distinto.** El servidor conserva la primera versión y responde `duplicate` sin comparar, así que un cliente que reutilice un id con otro contenido no recibe aviso. Decidido el 2026-12-07: se acepta como límite conocido de esta spec; la spec 004 decidirá entre responder 409 o modelar la corrección con filas nuevas (ver "Correcciones").
+- **Mismo `deviceOpId` con contenido distinto.** Resuelto por la spec 004 (2026-12-09): el servidor compara el contenido y responde 409 `device_op_conflict` sin guardar nada del lote; el cambio legítimo se hace con una corrección (fila nueva). Hasta entonces, la primera versión se conservaba sin avisar.
 - **Formato de error.** Resuelto en la implementación: la validación responde `{ "error": "invalid_request", "issues": [{ "path", "message" }] }` y los fallos internos `{ "error": "internal_error" }`, sin filtrar detalles. Ver en las desviaciones los formatos que coexisten.
 - **Correcciones.** Se referenciarán por `deviceOpId`, que es el identificador que el cliente conoce incluso sin conexión. Se decide en la spec que las introduzca.
 - **Coste del lock por cliente.** Se espera despreciable con una instancia y transacciones de milisegundos; C5 comprueba la corrección, no el rendimiento.
@@ -119,7 +119,7 @@ Verificada el 2026-12-07. "Producción" indica una comprobación manual contra e
 
 ## Pendiente tras esta spec
 
-- Spec 004: correcciones como filas nuevas que referencian el `deviceOpId`, y qué hacer con un `deviceOpId` repetido con contenido distinto (409 o corrección).
+- Spec 004 (hecha, 2026-12-09): correcciones como filas nuevas que referencian el `deviceOpId`, y 409 atómico para un `deviceOpId` repetido con contenido distinto.
 - Migración "contract" que elimina el índice `workout_logs_sync_idx` sobre `updated_at`.
 - Spec de autenticación y autorización, requisito previo de cualquier despliegue con usuarios reales.
 - Limpiar las 3 filas de prueba del cliente `99999999-9999-4999-8999-999999999999` en Neon, con un borrado acordado antes.

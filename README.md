@@ -16,11 +16,11 @@ El cliente guarda cada registro en su cola local y lo envía cuando hay conexió
 
 Un lote de 1 a 100 operaciones. Cada una lleva un `deviceOpId` (uuid) que **genera el cliente y que identifica a esa operación**: una operación ya registrada no cambia nunca.
 
-| Respuesta | Significa |
-|---|---|
-| `200` | Cada operación llega con `status: applied` (se guardó ahora) o `status: duplicate` (ya estaba, con el mismo contenido). Reenviar un lote igual es seguro. |
-| `400` | El lote es inválido (`invalid_request`, con la ruta del campo que falló). No se guardó nada. |
-| `409` | Alguna operación reutiliza un `deviceOpId` ya registrado con **otro contenido** (`device_op_conflict`). No se guardó nada del lote, ni siquiera lo nuevo. |
+| Respuesta | Significa                                                                                                                                                 |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `200`     | Cada operación llega con `status: applied` (se guardó ahora) o `status: duplicate` (ya estaba, con el mismo contenido). Reenviar un lote igual es seguro. |
+| `400`     | El lote es inválido (`invalid_request`, con la ruta del campo que falló). No se guardó nada.                                                              |
+| `409`     | Alguna operación reutiliza un `deviceOpId` ya registrado con **otro contenido** (`device_op_conflict`). No se guardó nada del lote, ni siquiera lo nuevo. |
 
 ### Qué hacer ante un 409
 
@@ -33,8 +33,20 @@ El cuerpo lista **todos** los conflictos del lote, en su orden. Para cada uno tr
     {
       "deviceOpId": "aaaaaaaa-0000-4000-8000-000000000001",
       "fields": ["reps"],
-      "stored":   { "exercise": "press banca", "reps": 8,  "weightKg": 62.5, "performedAt": "2026-12-04T15:00:00.000Z", "correctsDeviceOpId": null },
-      "received": { "exercise": "press banca", "reps": 10, "weightKg": 62.5, "performedAt": "2026-12-04T15:00:00.000Z", "correctsDeviceOpId": null }
+      "stored": {
+        "exercise": "press banca",
+        "reps": 8,
+        "weightKg": 62.5,
+        "performedAt": "2026-12-04T15:00:00.000Z",
+        "correctsDeviceOpId": null
+      },
+      "received": {
+        "exercise": "press banca",
+        "reps": 10,
+        "weightKg": 62.5,
+        "performedAt": "2026-12-04T15:00:00.000Z",
+        "correctsDeviceOpId": null
+      }
     }
   ]
 }

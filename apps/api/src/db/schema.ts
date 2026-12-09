@@ -11,6 +11,7 @@ export interface WorkoutLogsTable {
   updated_at: Generated<Date>;
   deleted_at: Date | null;
   sync_seq: Generated<string>;
+  corrects_device_op_id: string | null;
 }
 
 export interface DatabaseSchema {

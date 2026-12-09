@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import { NO_MIGRATIONS } from "kysely/migration";
 import { afterAll, describe, expect, it } from "vitest";
 import { createDatabase } from "../src/database.js";
 import { createMigrator } from "../src/db/migrator.js";
@@ -17,8 +18,8 @@ describe.skipIf(!databaseUrl)("migraciones con Kysely", () => {
     const migrator = createMigrator(db);
     expect((await migrator.migrateToLatest()).error).toBeUndefined();
     expect((await migrator.migrateToLatest()).error).toBeUndefined();
-    expect((await migrator.migrateDown()).error).toBeUndefined();
-    expect((await migrator.migrateDown()).error).toBeUndefined();
+    // Revierte todas, sean cuantas sean: migrateDown() solo deshace la última.
+    expect((await migrator.migrateTo(NO_MIGRATIONS)).error).toBeUndefined();
     const gone = await sql<{
       t: string | null;
     }>`SELECT to_regclass('workout_logs')::text AS t`.execute(db);

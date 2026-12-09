@@ -11,6 +11,7 @@ const cambio = {
   updatedAt: "2026-12-04T15:00:00.000Z",
   syncSeq: "12",
   deletedAt: null,
+  correctsDeviceOpId: null,
 };
 
 describe("SyncChangesQuery (C7, C8)", () => {
@@ -56,6 +57,18 @@ describe("SyncChangesResponse (C6)", () => {
     expect(SyncChange.safeParse({ ...cambio, deletedAt: "2026-12-04T15:00:00.000Z" }).success).toBe(
       false,
     );
+  });
+
+  it("exige correctsDeviceOpId, que puede ser null (C12)", () => {
+    const { correctsDeviceOpId: _omitido, ...sinCorrige } = cambio;
+    expect(SyncChange.safeParse(sinCorrige).success).toBe(false);
+    expect(SyncChange.safeParse({ ...cambio, correctsDeviceOpId: null }).success).toBe(true);
+  });
+
+  it("acepta correctsDeviceOpId con un uuid y rechaza lo que no lo es (C12)", () => {
+    const uuid = "00000000-0000-4000-8000-000000000002";
+    expect(SyncChange.safeParse({ ...cambio, correctsDeviceOpId: uuid }).success).toBe(true);
+    expect(SyncChange.safeParse({ ...cambio, correctsDeviceOpId: "abc" }).success).toBe(false);
   });
 
   it("exige syncSeq como string de dígitos", () => {

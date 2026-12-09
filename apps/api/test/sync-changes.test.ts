@@ -74,6 +74,7 @@ describe.skipIf(!url)("GET /clients/:clientId/changes", () => {
       reps: 8,
       weightKg: 62.5,
       performedAt: "2026-12-04T15:00:00.000Z",
+      correctsDeviceOpId: null,
       deletedAt: null,
     });
     const actualizado = changes[0]?.updatedAt ?? "";

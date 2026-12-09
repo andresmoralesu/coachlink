@@ -3,6 +3,8 @@ import {
   type InvalidRequestResponse,
   SyncChangesQuery,
   type SyncChangesResponse,
+  type SyncConflict,
+  type SyncConflictResponse,
   SyncPushRequest,
   type SyncPushResponse,
 } from "@coachlink/contracts";
@@ -10,6 +12,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import type { Database } from "../database.js";
 import { bloquearCliente } from "../db/client-lock.js";
+import { camposDistintos, contenidoGuardado, contenidoRecibido } from "../sync-content.js";
 
 export interface SyncRoutesOptions {
   db: Database["db"];
@@ -17,13 +20,23 @@ export interface SyncRoutesOptions {
 
 const Params = z.object({ clientId: z.uuid() });
 
-/** La operación que se quiere corregir no existe para este cliente (spec 004, C9). */
+/** Una corrección apunta a una operación que no existe para este cliente (spec 004, C9, C10). */
 class CorreccionInvalida extends Error {
   readonly indice: number;
 
   constructor(indice: number) {
     super("la operación corregida no existe para este cliente");
     this.indice = indice;
+  }
+}
+
+/** Hay operaciones cuyo deviceOpId ya existe con otro contenido (spec 004, C2 a C5). */
+class ConflictoDeOperaciones extends Error {
+  readonly conflictos: SyncConflict[];
+
+  constructor(conflictos: SyncConflict[]) {
+    super("hay operaciones con un deviceOpId ya usado y contenido distinto");
+    this.conflictos = conflictos;
   }
 }
 
@@ -46,16 +59,15 @@ export const syncRoutes: FastifyPluginAsync<SyncRoutesOptions> = async (app, opt
 
     // Una sola transacción: o entra todo el lote o no entra nada. Las operaciones se
     // insertan una por una y en orden, para que el sync_seq siga el orden del lote.
-    // Si una corrección apunta a algo que no existe, se lanza CorreccionInvalida: eso
-    // deshace la transacción entera y se devuelve como valor para responder 400.
     const resultado = await options.db
       .transaction()
       .execute(async (trx) => {
         await bloquearCliente(trx, clientId);
         const salida: SyncPushResponse["results"] = [];
+        const conflictos: SyncConflict[] = [];
         for (const [indice, op] of body.data.ops.entries()) {
-          // El lock del cliente ya está tomado, así que lo que se ve aquí (incluidas las
-          // operaciones anteriores del mismo lote) no puede cambiar hasta el commit.
+          // La operación corregida tiene que existir ya para este cliente: en la base o antes en
+          // este mismo lote (las anteriores ya están insertadas en esta transacción).
           if (op.correctsDeviceOpId !== null) {
             const corregida = await trx
               .selectFrom("workout_logs")
@@ -63,7 +75,9 @@ export const syncRoutes: FastifyPluginAsync<SyncRoutesOptions> = async (app, opt
               .where("client_id", "=", clientId)
               .where("device_op_id", "=", op.correctsDeviceOpId)
               .executeTakeFirst();
-            if (!corregida) throw new CorreccionInvalida(indice);
+            if (!corregida) {
+              throw new CorreccionInvalida(indice);
+            }
           }
 
           const insertada = await trx
@@ -92,13 +106,37 @@ export const syncRoutes: FastifyPluginAsync<SyncRoutesOptions> = async (app, opt
             continue;
           }
 
-          // Ya existía (reintento): se devuelve lo que se guardó la primera vez.
+          // Ya existía: o es un reintento idéntico o es otro contenido con el mismo deviceOpId.
+          // Si la primera aparición es de este mismo lote, ya está insertada en esta transacción.
           const existente = await trx
             .selectFrom("workout_logs")
-            .select(["id", "sync_seq"])
+            .select([
+              "id",
+              "sync_seq",
+              "exercise",
+              "reps",
+              "weight_kg",
+              "performed_at",
+              "corrects_device_op_id",
+            ])
             .where("client_id", "=", clientId)
             .where("device_op_id", "=", op.deviceOpId)
             .executeTakeFirstOrThrow();
+
+          const guardado = contenidoGuardado(existente);
+          const recibido = contenidoRecibido(op);
+          const fields = camposDistintos(guardado, recibido);
+          if (fields.length > 0) {
+            // Se sigue con el resto del lote para devolver todos los conflictos de una vez.
+            conflictos.push({
+              deviceOpId: op.deviceOpId,
+              fields,
+              stored: guardado,
+              received: recibido,
+            });
+            continue;
+          }
+
           salida.push({
             deviceOpId: op.deviceOpId,
             status: "duplicate",
@@ -106,10 +144,16 @@ export const syncRoutes: FastifyPluginAsync<SyncRoutesOptions> = async (app, opt
             syncSeq: existente.sync_seq,
           });
         }
+        // Un solo conflicto deshace el lote entero: lanzar revierte la transacción (C3).
+        if (conflictos.length > 0) {
+          throw new ConflictoDeOperaciones(conflictos);
+        }
         return salida;
       })
       .catch((error: unknown) => {
-        if (error instanceof CorreccionInvalida) return error;
+        if (error instanceof CorreccionInvalida || error instanceof ConflictoDeOperaciones) {
+          return error;
+        }
         throw error;
       });
 
@@ -121,6 +165,14 @@ export const syncRoutes: FastifyPluginAsync<SyncRoutesOptions> = async (app, opt
         ],
       };
       return reply.code(400).send(respuesta);
+    }
+
+    if (resultado instanceof ConflictoDeOperaciones) {
+      const respuesta: SyncConflictResponse = {
+        error: "device_op_conflict",
+        conflicts: resultado.conflictos,
+      };
+      return reply.code(409).send(respuesta);
     }
 
     const respuesta: SyncPushResponse = { results: resultado };

@@ -10,6 +10,11 @@ export const LogOp = z.object({
   weightKg: z.number().min(0).max(9999.99).multipleOf(0.01),
   /** ISO 8601 con zona horaria: "2026-12-04T10:00:00-05:00" o "...Z". */
   performedAt: z.iso.datetime({ offset: true }),
+  /**
+   * Si esta operación corrige a otra, el `deviceOpId` de la corregida. Ausente y `null` son
+   * equivalentes: sin corrección.
+   */
+  correctsDeviceOpId: z.uuid().nullable().default(null),
 });
 
 export type LogOp = z.infer<typeof LogOp>;
@@ -84,7 +89,43 @@ export const SyncChangesResponse = z.object({
   hasMore: z.boolean(),
 });
 
+/**
+ * El contenido de una operación sin su `deviceOpId`: lo que se compara para decidir si un
+ * reintento es idéntico. En una respuesta, `correctsDeviceOpId` es obligatorio (puede ser `null`).
+ */
+export const SyncOpContent = LogOp.omit({ deviceOpId: true }).extend({
+  correctsDeviceOpId: z.uuid().nullable(),
+});
+
+/** Los campos que se comparan; `fields` de un conflicto lista los que difieren. */
+export const SyncConflictField = z.enum([
+  "exercise",
+  "reps",
+  "weightKg",
+  "performedAt",
+  "correctsDeviceOpId",
+]);
+
+export const SyncConflict = z.object({
+  deviceOpId: z.uuid(),
+  fields: z.array(SyncConflictField).min(1),
+  /** Lo que el servidor tiene guardado. */
+  stored: SyncOpContent,
+  /** Lo que llegó en esta petición. */
+  received: SyncOpContent,
+});
+
+/** Cuerpo de la respuesta 409: no se guardó nada del lote; lista todos los conflictos. */
+export const SyncConflictResponse = z.object({
+  error: z.literal("device_op_conflict"),
+  conflicts: z.array(SyncConflict).min(1),
+});
+
 export type SyncCursor = z.infer<typeof SyncCursor>;
 export type SyncChangesQuery = z.infer<typeof SyncChangesQuery>;
 export type SyncChange = z.infer<typeof SyncChange>;
 export type SyncChangesResponse = z.infer<typeof SyncChangesResponse>;
+export type SyncOpContent = z.infer<typeof SyncOpContent>;
+export type SyncConflictField = z.infer<typeof SyncConflictField>;
+export type SyncConflict = z.infer<typeof SyncConflict>;
+export type SyncConflictResponse = z.infer<typeof SyncConflictResponse>;

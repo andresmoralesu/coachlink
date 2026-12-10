@@ -131,8 +131,8 @@ La clave foránea se apoya en el `UNIQUE(client_id, device_op_id)` existente y g
 - **Rollback.** Como con la 002, la migración es aditiva y el código anterior sigue funcionando, pero la imagen anterior no migraría una base con la 003 aplicada: el rollback desde el panel de Render no es viable y se avanza con `git revert` + PR (ADR-0004).
 - **Precisión de `performedAt` (resuelta).** Postgres guarda microsegundos y JavaScript solo milisegundos. Un experimento (2026-12-09) mostró que `new Date(...)` trunca a milisegundos antes de insertar, así que lo guardado y lo recibido coinciden al normalizar. Decisión: la precisión efectiva del sistema es el milisegundo y la comparación se hace siempre en milisegundos, en ambos lados. Dos valores que difieren solo por debajo del milisegundo cuentan como el mismo contenido.
 - **Corrección dentro del mismo lote (resuelta).** Permitida si la original aparece antes (C10).
-- **Corrección de una corrección (resuelta, sin test propio).** Permitida; la cadena la resuelve el cliente. Funciona porque cualquier operación existente del cliente es una referencia válida, pero ningún test la ejercita todavía (ver Pendiente).
-- **Varias correcciones de la misma operación (resuelta, sin test propio).** Permitidas; la efectiva es la de mayor `syncSeq`, y es el cliente quien la calcula. Consta en el README. Tampoco tiene test propio todavía.
+- **Corrección de una corrección (resuelta).** Permitida; la cadena la resuelve el cliente. Funciona porque cualquier operación existente del cliente es una referencia válida. La cubre `sync-corrections-chain.test.ts` (cadena en pasos separados y en un solo lote, reenvío de la cadena y referencia que va después en el lote), verificada contra mutación.
+- **Varias correcciones de la misma operación (resuelta).** Permitidas; la efectiva es la de mayor `syncSeq`, y es el cliente quien la calcula. Consta en el README y la cubre `sync-corrections-chain.test.ts`, verificada contra mutación. Los ciclos no pueden formarse: una referencia debe existir ya y una operación registrada no cambia.
 - **Código para una referencia inválida (resuelta).** 400 `invalid_request`, con la ruta `ops.<n>.correctsDeviceOpId`, como el resto de las validaciones.
 
 ## Plan de PRs
@@ -180,7 +180,6 @@ Pequeños y con TDD (tests en rojo primero):
 ## Pendiente tras esta spec
 
 - Spec de autenticación y autorización, requisito previo de cualquier despliegue con usuarios reales.
-- Tests propios de la cadena de correcciones: corrección de una corrección y varias correcciones de la misma operación. Están permitidas por diseño, pero hoy ningún test las ejercita.
 - Borrados (`deleted_at`) y su modelado como corrección.
 - Migración "contract" que elimina el índice `workout_logs_sync_idx`.
 - Unificar el formato de los errores y pulir el mensaje del `after` inválido.

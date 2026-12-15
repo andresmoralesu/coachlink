@@ -57,7 +57,11 @@ export function crearVerificador({ claves, issuer }: OpcionesDelVerificador): Ve
           audience: issuer,
           clockTolerance: TOLERANCIA_DE_RELOJ_SEGUNDOS,
         });
-        return { sub: payload.sub as string };
+        // Un token sin sub, o con un sub que no es texto, no identifica a nadie.
+        if (typeof payload.sub !== "string" || payload.sub === "") {
+          throw new TokenInvalido();
+        }
+        return { sub: payload.sub };
       } catch (error) {
         if (esProblemaDelToken(error)) throw new TokenInvalido({ cause: error });
         throw error;

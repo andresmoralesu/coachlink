@@ -12,6 +12,7 @@ const tokensInvalidos: Record<string, FabricaDeToken> = {
   "para otra audiencia": (auth) => auth.firmar({ audience: "https://otro-servicio.example.test" }),
   "firmado por otro proveedor": (_auth, otro) => otro.firmar(),
   "firmado con otra clave y el kid legítimo": (auth, otro) => otro.firmar({ kid: auth.kid }),
+  "sin el claim sub": (auth) => auth.firmar({ sub: null }),
   "mal formado": () => "esto-no-es-un-jwt",
 };
 

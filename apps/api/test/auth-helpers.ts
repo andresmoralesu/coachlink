@@ -12,7 +12,8 @@ const SUB_POR_DEFECTO = "33333333-3333-4333-8333-333333333333";
 const VIGENCIA_SEGUNDOS = 900;
 
 export interface OpcionesDeToken {
-  sub?: string;
+  /** El sub del token. `null` firma un token válido pero sin el claim sub. */
+  sub?: string | null;
   /** Segundos de vigencia desde la emisión. Negativo produce un token ya caducado. */
   expiraEnSegundos?: number;
   issuer?: string;
@@ -51,14 +52,14 @@ export async function crearAuthDePrueba(): Promise<AuthDePrueba> {
       // Un solo "ahora" para iat y exp: con dos lecturas del reloj, un cambio de segundo
       // entre ambas haría que exp - iat no fuera exactamente lo pedido.
       const iat = Math.floor(Date.now() / 1000);
-      return new SignJWT({ role: "authenticated" })
+      const jwt = new SignJWT({ role: "authenticated" })
         .setProtectedHeader({ alg: "EdDSA", kid })
-        .setSubject(sub)
         .setIssuer(issuer)
         .setAudience(audience)
         .setIssuedAt(iat)
-        .setExpirationTime(iat + expiraEnSegundos)
-        .sign(privateKey);
+        .setExpirationTime(iat + expiraEnSegundos);
+      if (sub !== null) jwt.setSubject(sub);
+      return jwt.sign(privateKey);
     },
   };
 }

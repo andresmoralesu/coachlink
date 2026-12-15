@@ -79,4 +79,13 @@ describe("auth de prueba: tokens firmados con claves locales (spec 005, PR B)", 
       code: "ERR_JWS_SIGNATURE_VERIFICATION_FAILED",
     });
   });
+
+  it("con sub: null firma un token válido pero sin el claim sub", async () => {
+    const auth = await crearAuthDePrueba();
+
+    const token = await auth.firmar({ sub: null });
+
+    const { payload } = await verificar(auth, token);
+    expect(payload).not.toHaveProperty("sub");
+  });
 });

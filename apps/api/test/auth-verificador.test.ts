@@ -1,7 +1,7 @@
-import { createLocalJWKSet } from "jose";
+import { createLocalJWKSet, SignJWT, UnsecuredJWT } from "jose";
 import { describe, expect, it } from "vitest";
 import { crearVerificador, TokenInvalido } from "../src/auth.js";
-import { type AuthDePrueba, crearAuthDePrueba } from "./auth-helpers.js";
+import { type AuthDePrueba, crearAuthDePrueba, EMISOR_DE_PRUEBA } from "./auth-helpers.js";
 
 type FabricaDeToken = (auth: AuthDePrueba, otro: AuthDePrueba) => Promise<string> | string;
 
@@ -14,6 +14,21 @@ const tokensInvalidos: Record<string, FabricaDeToken> = {
   "firmado con otra clave y el kid legítimo": (auth, otro) => otro.firmar({ kid: auth.kid }),
   "sin el claim sub": (auth) => auth.firmar({ sub: null }),
   "con el claim sub vacío": (auth) => auth.firmar({ sub: "" }),
+  "con alg HS256 firmado con la clave pública como secreto": (auth) => {
+    const clavePublica = auth.jwks.keys[0]?.x ?? "";
+    return new SignJWT({ sub: "66666666-6666-4666-8666-666666666666" })
+      .setProtectedHeader({ alg: "HS256", kid: auth.kid })
+      .setIssuer(auth.issuer)
+      .setAudience(auth.issuer)
+      .setExpirationTime("15m")
+      .sign(new TextEncoder().encode(clavePublica));
+  },
+  "sin firma (alg none)": (auth) =>
+    new UnsecuredJWT({ sub: "66666666-6666-4666-8666-666666666666" })
+      .setIssuer(auth.issuer)
+      .setAudience(auth.issuer)
+      .setExpirationTime("15m")
+      .encode(),
   "mal formado": () => "esto-no-es-un-jwt",
 };
 
@@ -46,4 +61,17 @@ describe("verificador de tokens (spec 005, PR C1)", () => {
       await expect(verificador.verificar(token)).rejects.toBeInstanceOf(TokenInvalido);
     },
   );
+
+  it("solo acepta EdDSA aunque el resolvedor de claves entregue un secreto simétrico", async () => {
+    const secreto = new TextEncoder().encode("un-secreto-compartido-de-prueba-0123456789");
+    const verificador = crearVerificador({ claves: async () => secreto, issuer: EMISOR_DE_PRUEBA });
+    const token = await new SignJWT({ sub: "77777777-7777-4777-8777-777777777777" })
+      .setProtectedHeader({ alg: "HS256" })
+      .setIssuer(EMISOR_DE_PRUEBA)
+      .setAudience(EMISOR_DE_PRUEBA)
+      .setExpirationTime("15m")
+      .sign(secreto);
+
+    await expect(verificador.verificar(token)).rejects.toBeInstanceOf(TokenInvalido);
+  });
 });

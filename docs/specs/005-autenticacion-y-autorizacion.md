@@ -110,7 +110,7 @@ CREATE TABLE clients (
 ## Riesgos y preguntas abiertas
 
 - **Madurez del proveedor.** La documentación de Managed Better Auth no declara si el servicio es estable o beta, y la gestión por API sí se marca como beta. Mitigación: la API solo depende de un JWKS, un emisor y una audiencia, así que cambiar de proveedor es configuración, aunque los identificadores de usuario cambiarían y habría que reasignar `auth_user_id`.
-- **Requisitos del proveedor (resuelto 2026-12-10).** El proyecto de Neon está en AWS US East 2 (Ohio) y no tiene restricciones de IP, así que cumple los requisitos de Managed Better Auth. El servicio todavía no está habilitado; se activa en el experimento previo al PR C.
+- **Requisitos del proveedor (resuelto 2026-12-10).** El proyecto de Neon está en AWS US East 2 (Ohio) y no tiene restricciones de IP, así que cumple los requisitos de Managed Better Auth. Se habilitó en la rama `dev` el 2026-12-15 (ver "Resultado del experimento").
 - **Qué claim lleva el identificador.** Se asume `sub`. Se confirma decodificando un token real en un experimento previo a implementar, no de memoria (C2 exige `sub`).
 - **Duración del token frente a la cola offline.** Un token de 15 minutos caduca con el teléfono sin conexión. No se pierden operaciones, porque cada una se identifica por `deviceOpId`; al recuperar conexión el cliente refresca la sesión y reenvía. Consta en el README (C17).
 - **Disponibilidad del JWKS.** Con la caché de `jose`, una caída breve del proveedor no tumba la API; una caída larga con la caché vacía sí (C5). Se acepta.
@@ -150,3 +150,15 @@ Ninguno todavía.
 - Borrados (`deleted_at`) y su modelado como corrección.
 - Migración "contract" que elimina el índice `workout_logs_sync_idx`.
 - Unificar el formato de los errores.
+
+## Resultado del experimento (2026-12-15)
+
+Se habilitó Managed Better Auth en la rama `dev` de Neon (no en producción), con registro por correo sin verificación, y se creó una cuenta desechable. El JWT real se obtuvo con `GET <AUTH_URL>/token` usando la sesión de esa cuenta y se decodificó.
+
+- **Algoritmo y claves.** `EdDSA` (Ed25519), con `kid` en la cabecera. El JWKS en `<AUTH_URL>/.well-known/jwks.json` publica una clave cuyo `kid` coincide con el del token.
+- **Vigencia.** 900 segundos (`exp - iat`), es decir 15 minutos.
+- **Identidad.** `sub` es igual al `id` del usuario y al `id` de `neon_auth."user"`. Ese valor se guarda como `auth_user_id`.
+- **`iss` y `aud`.** Ambos son el origen del servicio de autenticación, sin el camino `/neondb/auth`. La Auth URL y el JWKS sí llevan ese camino. El verificador se configura con dos valores distintos: la URL del JWKS y el emisor (que también es la audiencia). Un test debe fijar que un token con `iss` igual a la Auth URL completa se rechaza.
+- **Claim `role`.** Vale `authenticated` para todos los usuarios: es el rol de Postgres de la Data API de Neon, no un rol de la aplicación. El verificador lo ignora y los permisos salen de `trainers` y `clients` (D1).
+- **Otros claims.** El token trae `email`, `name` y `emailVerified`. No se usan para autorizar.
+- **Registro abierto.** Neon avisa de que cualquiera puede registrarse en la app y que restringir registros llegará más adelante. Tener cuenta no da acceso: una cuenta sin perfil recibe 403 (C11, D4).

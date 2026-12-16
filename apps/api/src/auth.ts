@@ -1,4 +1,4 @@
-import { errors, type JWTVerifyGetKey, jwtVerify } from "jose";
+import { createRemoteJWKSet, errors, type JWTVerifyGetKey, jwtVerify } from "jose";
 
 /** El token no es válido: mal formado, mal firmado, caducado o de otro emisor. */
 export class TokenInvalido extends Error {
@@ -74,4 +74,18 @@ export function crearVerificador({ claves, issuer }: OpcionesDelVerificador): Ve
       }
     },
   };
+}
+
+export interface OpcionesDelVerificadorRemoto {
+  /** La URL del JWKS del proveedor (`<Auth URL>/.well-known/jwks.json`). */
+  jwksUrl: string;
+  issuer: string;
+}
+
+/** El verificador de producción: las claves se piden al JWKS del proveedor y se guardan en caché. */
+export function crearVerificadorRemoto({
+  jwksUrl,
+  issuer,
+}: OpcionesDelVerificadorRemoto): VerificadorDeToken {
+  return crearVerificador({ claves: createRemoteJWKSet(new URL(jwksUrl)), issuer });
 }

@@ -80,12 +80,20 @@ export interface OpcionesDelVerificadorRemoto {
   /** La URL del JWKS del proveedor (`<Auth URL>/.well-known/jwks.json`). */
   jwksUrl: string;
   issuer: string;
+  /**
+   * Tiempo mínimo entre dos recargas del JWKS provocadas por un `kid` desconocido. El valor por
+   * defecto (30 s, el de jose) frena a quien nos mande tokens con `kid` inventados para
+   * martillear al proveedor. Solo los tests lo bajan.
+   */
+  cooldownMs?: number;
 }
 
 /** El verificador de producción: las claves se piden al JWKS del proveedor y se guardan en caché. */
 export function crearVerificadorRemoto({
   jwksUrl,
   issuer,
+  cooldownMs,
 }: OpcionesDelVerificadorRemoto): VerificadorDeToken {
-  return crearVerificador({ claves: createRemoteJWKSet(new URL(jwksUrl)), issuer });
+  const claves = createRemoteJWKSet(new URL(jwksUrl), { cooldownDuration: cooldownMs });
+  return crearVerificador({ claves, issuer });
 }

@@ -9,6 +9,18 @@ export class TokenInvalido extends Error {
 }
 
 /** Lo único que la API sabe de quien llama: quién es. Los permisos no salen del token. */
+/**
+ * No se pudo comprobar el token porque falló el proveedor (red caída, timeout, respuesta
+ * rota) o algo nuestro, no porque el token sea malo. Quien llame debe negar el acceso
+ * (falla cerrado) y contestar 503, nunca 401: el token podría ser perfectamente válido.
+ */
+export class ProveedorNoDisponible extends Error {
+  constructor(options?: ErrorOptions) {
+    super("proveedor de autenticación no disponible", options);
+    this.name = "ProveedorNoDisponible";
+  }
+}
+
 export interface Identidad {
   sub: string;
 }
@@ -38,7 +50,7 @@ const TOLERANCIA_DE_RELOJ_SEGUNDOS = 30;
  * emisor o audiencia, mal formado, con firma o algoritmo inválidos, o con un kid que no existe.
  * Es una lista cerrada a propósito: cualquier otro error (red, JWKS mal formado, claves
  * duplicadas, un token bien firmado con claims absurdos, un fallo nuestro) es culpa del
- * proveedor o nuestra, no de quien llama, y se propaga tal cual en lugar de disfrazarse de 401.
+ * proveedor o nuestra, no de quien llama, y se convierte en ProveedorNoDisponible (503) en lugar de disfrazarse de 401.
  */
 const CODIGOS_DE_TOKEN_INVALIDO = new Set([
   "ERR_JWT_EXPIRED",
@@ -69,8 +81,9 @@ export function crearVerificador({ claves, issuer }: OpcionesDelVerificador): Ve
         }
         return { sub: payload.sub };
       } catch (error) {
+        if (error instanceof TokenInvalido) throw error;
         if (esProblemaDelToken(error)) throw new TokenInvalido({ cause: error });
-        throw error;
+        throw new ProveedorNoDisponible({ cause: error });
       }
     },
   };
@@ -86,6 +99,8 @@ export interface OpcionesDelVerificadorRemoto {
    * martillear al proveedor. Solo los tests lo bajan.
    */
   cooldownMs?: number;
+  /** Cuánto se espera la respuesta del proveedor antes de darla por perdida. Por defecto, 5 s. */
+  timeoutMs?: number;
 }
 
 /** El verificador de producción: las claves se piden al JWKS del proveedor y se guardan en caché. */
@@ -93,7 +108,11 @@ export function crearVerificadorRemoto({
   jwksUrl,
   issuer,
   cooldownMs,
+  timeoutMs,
 }: OpcionesDelVerificadorRemoto): VerificadorDeToken {
-  const claves = createRemoteJWKSet(new URL(jwksUrl), { cooldownDuration: cooldownMs });
+  const claves = createRemoteJWKSet(new URL(jwksUrl), {
+    cooldownDuration: cooldownMs,
+    timeoutDuration: timeoutMs,
+  });
   return crearVerificador({ claves, issuer });
 }

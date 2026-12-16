@@ -14,6 +14,21 @@ export interface WorkoutLogsTable {
   corrects_device_op_id: string | null;
 }
 
+export interface TrainersTable {
+  id: string;
+  auth_user_id: string;
+  created_at: Generated<Date>;
+}
+
+export interface ClientsTable {
+  id: string;
+  trainer_id: string;
+  auth_user_id: string | null;
+  created_at: Generated<Date>;
+}
+
 export interface DatabaseSchema {
   workout_logs: WorkoutLogsTable;
+  trainers: TrainersTable;
+  clients: ClientsTable;
 }

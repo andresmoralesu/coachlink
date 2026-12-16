@@ -9,7 +9,12 @@ import { runMigrations } from "../src/db/run-migrations.js";
 const url = process.env.DATABASE_URL ?? "";
 const noop = () => undefined;
 /** Migraciones registradas, en orden. Al añadir una a migrator.ts, se añade aquí también. */
-const todas = ["001_workout_logs", "002_sync_seq", "003_corrects_device_op_id"];
+const todas = [
+  "001_workout_logs",
+  "002_sync_seq",
+  "003_corrects_device_op_id",
+  "004_trainers_clients",
+];
 
 describe.skipIf(!url)("runMigrations", () => {
   let database: Database;
@@ -21,7 +26,7 @@ describe.skipIf(!url)("runMigrations", () => {
     await database.close();
   });
   beforeEach(async () => {
-    await sql`drop table if exists workout_logs, temp_ok, kysely_migration, kysely_migration_lock`.execute(
+    await sql`drop table if exists clients, trainers, workout_logs, temp_ok, kysely_migration, kysely_migration_lock`.execute(
       database.db,
     );
   });

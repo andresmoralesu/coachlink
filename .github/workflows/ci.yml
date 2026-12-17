@@ -50,6 +50,8 @@ jobs:
         run: |
           docker run -d --name api --network host \
             -e DATABASE_URL=postgresql://postgres:ci@localhost:5432/postgres \
+            -e AUTH_JWKS_URL=https://auth.ci.example/auth/.well-known/jwks.json \
+            -e AUTH_ISSUER=https://auth.ci.example \
             coachlink-api:ci
           for _ in $(seq 1 30); do
             if curl -fsS http://localhost:3000/health | grep -q '"status":"ok"'; then

@@ -2,9 +2,9 @@ import { InvalidRequestResponse, SyncChangesResponse } from "@coachlink/contract
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { buildApp } from "../src/app.js";
 import { createDatabase, type Database } from "../src/database.js";
 import { createMigrator } from "../src/db/migrator.js";
+import { crearAppDePrueba } from "./app-de-prueba.js";
 
 const url = process.env.DATABASE_URL ?? "";
 const noop = () => undefined;
@@ -30,7 +30,7 @@ describe.skipIf(!url)("GET /clients/:clientId/changes", () => {
   beforeAll(async () => {
     database = createDatabase(url, noop);
     expect((await createMigrator(database.db).migrateToLatest()).error).toBeUndefined();
-    app = buildApp({ logLevel: "silent", version: "abc1234", database });
+    app = await crearAppDePrueba(database);
   });
 
   // Destructivo: solo contra una base local o de CI, nunca contra la rama coachlink de Neon.
@@ -158,11 +158,11 @@ describe.skipIf(!url)("GET /clients/:clientId/changes", () => {
     },
   );
 
-  it("C8: responde 400 a un clientId que no es un uuid", async () => {
+  it("C8: responde 403 a un clientId que no es un uuid: la guardia niega antes de validar", async () => {
     const response = await leer("no-es-un-uuid");
 
-    expect(response.statusCode).toBe(400);
-    expect(InvalidRequestResponse.safeParse(response.json()).success).toBe(true);
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toEqual({ error: "forbidden" });
   });
 
   it("C9: el peso vuelve como número JSON, sin ceros ni texto", async () => {

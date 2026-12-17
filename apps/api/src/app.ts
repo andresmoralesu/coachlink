@@ -1,4 +1,6 @@
 import Fastify, { type FastifyInstance } from "fastify";
+import type { VerificadorDeToken } from "./auth.js";
+import { guardiaDeCliente } from "./auth-guard.js";
 import type { Config } from "./config.js";
 import type { Database } from "./database.js";
 import { healthRoutes } from "./routes/health.js";
@@ -7,6 +9,8 @@ import { syncRoutes } from "./routes/sync.js";
 
 export type AppOptions = Pick<Config, "logLevel" | "version"> & {
   database: Pick<Database, "ping" | "db">;
+  /** Comprueba el token de cada petición a las rutas de clientes: en producción, el verificador remoto de Neon. */
+  verificador: VerificadorDeToken;
   /** Tiempo máximo de la consulta de /ready. Neon puede tardar unos segundos en despertar. */
   readyTimeoutMs?: number;
 };
@@ -47,6 +51,15 @@ export function buildApp(options: AppOptions): FastifyInstance {
     database: options.database,
     timeoutMs: options.readyTimeoutMs ?? 5_000,
   });
-  app.register(syncRoutes, { db: options.database.db });
+  // Las rutas con datos de clientes van detrás de la guardia (spec 005): quién eres (401, o 503
+  // si no se puede comprobar) y qué puedes hacer sobre ese cliente (403). /health y /ready, no.
+  // El hook vive dentro de un plugin sin fastify-plugin, así que solo protege lo registrado ahí.
+  app.register(async (protegidas) => {
+    protegidas.addHook(
+      "onRequest",
+      guardiaDeCliente({ verificador: options.verificador, db: options.database.db }),
+    );
+    protegidas.register(syncRoutes, { db: options.database.db });
+  });
   return app;
 }

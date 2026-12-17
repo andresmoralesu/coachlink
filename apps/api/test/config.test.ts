@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 
-const baseEnv = { DATABASE_URL: "postgresql://usuario:clave@localhost:5432/coachlink" };
+const issuer = "https://ep-ejemplo.neonauth.c-9.us-east-2.aws.neon.tech";
+const baseEnv = {
+  DATABASE_URL: "postgresql://usuario:clave@localhost:5432/coachlink",
+  AUTH_JWKS_URL: `${issuer}/neondb/auth/.well-known/jwks.json`,
+  AUTH_ISSUER: issuer,
+};
 
 describe("loadConfig", () => {
   it("usa valores por defecto razonables con el entorno mínimo", () => {
@@ -12,6 +17,7 @@ describe("loadConfig", () => {
       logLevel: "info",
       databaseUrl: baseEnv.DATABASE_URL,
       version: "dev",
+      auth: { jwksUrl: baseEnv.AUTH_JWKS_URL, issuer: baseEnv.AUTH_ISSUER },
     });
   });
 

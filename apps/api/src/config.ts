@@ -21,33 +21,17 @@ const envSchema = z
     // SHA del commit desplegado. Render lo inyecta como RENDER_GIT_COMMIT.
     RENDER_GIT_COMMIT: z.string().min(1).optional(),
     GIT_SHA: z.string().min(1).optional(),
-    // Autenticación (spec 005). Van en pareja: o están las dos o ninguna. Serán obligatorias
-    // cuando las rutas queden protegidas (PR F), una vez puestas en Render.
-    AUTH_JWKS_URL: z.url({ protocol: /^https?$/ }).optional(),
+    // Autenticación (spec 005): obligatorias, porque las rutas de clientes no funcionan sin ellas.
+    AUTH_JWKS_URL: z.url({ protocol: /^https?$/ }),
     // El `iss` del token de Neon es solo el origen, sin la ruta `/neondb/auth` de la Auth URL.
     AUTH_ISSUER: z
       .url({ protocol: /^https?$/ })
-      .refine(esOrigenPuro, "debe ser solo el origen (https://host), sin ruta ni barra final")
-      .optional(),
+      .refine(esOrigenPuro, "debe ser solo el origen (https://host), sin ruta ni barra final"),
   })
   .superRefine((env, contexto) => {
-    if (env.AUTH_JWKS_URL && !env.AUTH_ISSUER) {
-      contexto.addIssue({
-        code: "custom",
-        path: ["AUTH_ISSUER"],
-        message: "es obligatoria si se define AUTH_JWKS_URL",
-      });
-    }
-    if (env.AUTH_ISSUER && !env.AUTH_JWKS_URL) {
-      contexto.addIssue({
-        code: "custom",
-        path: ["AUTH_JWKS_URL"],
-        message: "es obligatoria si se define AUTH_ISSUER",
-      });
-    }
     if (env.NODE_ENV === "production") {
       for (const variable of ["AUTH_JWKS_URL", "AUTH_ISSUER"] as const) {
-        if (env[variable]?.startsWith("http://")) {
+        if (env[variable].startsWith("http://")) {
           contexto.addIssue({
             code: "custom",
             path: [variable],
@@ -65,8 +49,8 @@ export interface Config {
   logLevel: "fatal" | "error" | "warn" | "info" | "debug" | "trace" | "silent";
   databaseUrl: string;
   version: string;
-  /** Presente solo si se configuró el proveedor de autenticación. */
-  auth?: { jwksUrl: string; issuer: string };
+  /** Proveedor de autenticación: obligatorio, porque las rutas de clientes dependen de él. */
+  auth: { jwksUrl: string; issuer: string };
 }
 
 /**
@@ -89,8 +73,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     logLevel: e.LOG_LEVEL,
     databaseUrl: e.DATABASE_URL,
     version: e.RENDER_GIT_COMMIT ?? e.GIT_SHA ?? "dev",
-    ...(e.AUTH_JWKS_URL && e.AUTH_ISSUER
-      ? { auth: { jwksUrl: e.AUTH_JWKS_URL, issuer: e.AUTH_ISSUER } }
-      : {}),
+    auth: { jwksUrl: e.AUTH_JWKS_URL, issuer: e.AUTH_ISSUER },
   };
 }

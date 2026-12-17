@@ -1,11 +1,11 @@
 import type { FastifyInstance } from "fastify";
 import { sql, type Transaction } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { buildApp } from "../src/app.js";
 import { createDatabase, type Database } from "../src/database.js";
 import { bloquearCliente } from "../src/db/client-lock.js";
 import { createMigrator } from "../src/db/migrator.js";
 import type { DatabaseSchema } from "../src/db/schema.js";
+import { crearAppDePrueba } from "./app-de-prueba.js";
 
 const url = process.env.DATABASE_URL ?? "";
 const noop = () => undefined;
@@ -32,7 +32,7 @@ describe.skipIf(!url)("orden de sync_seq por cliente (C5)", () => {
   beforeAll(async () => {
     database = createDatabase(url, noop);
     expect((await createMigrator(database.db).migrateToLatest()).error).toBeUndefined();
-    app = buildApp({ logLevel: "silent", version: "abc1234", database });
+    app = await crearAppDePrueba(database);
   });
 
   // Destructivo: solo contra una base local o de CI, nunca contra la rama coachlink de Neon.

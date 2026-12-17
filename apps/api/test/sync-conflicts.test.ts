@@ -7,9 +7,9 @@ import {
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { buildApp } from "../src/app.js";
 import { createDatabase, type Database } from "../src/database.js";
 import { createMigrator } from "../src/db/migrator.js";
+import { crearAppDePrueba } from "./app-de-prueba.js";
 
 const url = process.env.DATABASE_URL ?? "";
 const noop = () => undefined;
@@ -46,7 +46,7 @@ describe.skipIf(!url)("conflictos: mismo deviceOpId con contenido distinto (spec
   beforeAll(async () => {
     database = createDatabase(url, noop);
     expect((await createMigrator(database.db).migrateToLatest()).error).toBeUndefined();
-    app = buildApp({ logLevel: "silent", version: "abc1234", database });
+    app = await crearAppDePrueba(database);
   });
 
   // Destructivo: solo contra una base local o de CI, nunca contra la rama coachlink de Neon.

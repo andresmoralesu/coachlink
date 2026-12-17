@@ -2,6 +2,7 @@ import { ReadyResponse } from "@coachlink/contracts";
 import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
+import { verificadorNoUsado } from "./app-de-prueba.js";
 import { dbNoUsada } from "./helpers.js";
 
 describe("GET /ready", () => {
@@ -11,6 +12,7 @@ describe("GET /ready", () => {
     app = buildApp({
       logLevel: "silent",
       version: "abc1234",
+      verificador: verificadorNoUsado,
       database: { ping, db: dbNoUsada },
       readyTimeoutMs,
     });

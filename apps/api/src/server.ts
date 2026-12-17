@@ -1,4 +1,5 @@
 import { buildApp } from "./app.js";
+import { crearVerificadorRemoto } from "./auth.js";
 import { loadConfig } from "./config.js";
 import { createDatabase } from "./database.js";
 import { createMigrator } from "./db/migrator.js";
@@ -8,7 +9,11 @@ const config = loadConfig();
 const database = createDatabase(config.databaseUrl, (error) => {
   app.log.error({ err: error }, "error en el pool de la base de datos");
 });
-const app = buildApp({ ...config, database });
+const verificador = crearVerificadorRemoto({
+  jwksUrl: config.auth.jwksUrl,
+  issuer: config.auth.issuer,
+});
+const app = buildApp({ ...config, database, verificador });
 
 // Cierre ordenado: Render envía SIGTERM al reemplazar o detener el servicio.
 async function shutdown(signal: string): Promise<void> {

@@ -6,8 +6,9 @@ const issuer = "https://ep-ejemplo.neonauth.c-9.us-east-2.aws.neon.tech";
 const jwksUrl = `${issuer}/neondb/auth/.well-known/jwks.json`;
 
 describe("loadConfig: autenticación (spec 005, PR C2)", () => {
-  it("sin variables de autenticación, la configuración no trae auth", () => {
-    expect(loadConfig(baseEnv).auth).toBeUndefined();
+  it("sin variables de autenticación no arranca y nombra las dos", () => {
+    expect(() => loadConfig(baseEnv)).toThrow(/AUTH_JWKS_URL/);
+    expect(() => loadConfig(baseEnv)).toThrow(/AUTH_ISSUER/);
   });
 
   it("con AUTH_JWKS_URL y AUTH_ISSUER, la configuración trae auth", () => {

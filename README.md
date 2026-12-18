@@ -13,11 +13,11 @@ Plataforma para entrenadores y clientes: registro de entrenamientos que funciona
 
 Todas las rutas de sincronización exigen `Authorization: Bearer <JWT de Neon Auth>`. El token es un JWT firmado (EdDSA) que dura 15 minutos; el cliente lo obtiene con `authClient.token()`. `/health` y `/ready` son públicos.
 
-| Respuesta | Cuándo | Qué hace el cliente |
-|---|---|---|
-| 401 `unauthorized` (con `WWW-Authenticate: Bearer`) | Falta el token, es inválido o caducó | Refresca la sesión y reintenta. No se pierde la cola: cada operación se identifica por `deviceOpId`, así que reenviar es seguro. |
-| 403 `forbidden` | Cliente ajeno, entrenador escribiendo, cuenta sin perfil o `clientId` que no es uuid | No reintenta: el resultado no cambiará. |
-| 503 `auth_unavailable` | El proveedor de identidad no responde | Reintenta con espera creciente. |
+| Respuesta                                           | Cuándo                                                                               | Qué hace el cliente                                                                                                              |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| 401 `unauthorized` (con `WWW-Authenticate: Bearer`) | Falta el token, es inválido o caducó                                                 | Refresca la sesión y reintenta. No se pierde la cola: cada operación se identifica por `deviceOpId`, así que reenviar es seguro. |
+| 403 `forbidden`                                     | Cliente ajeno, entrenador escribiendo, cuenta sin perfil o `clientId` que no es uuid | No reintenta: el resultado no cambiará.                                                                                          |
+| 503 `auth_unavailable`                              | El proveedor de identidad no responde                                                | Reintenta con espera creciente.                                                                                                  |
 
 Permisos: un cliente registra y lee solo lo suyo; un entrenador solo lee los registros de sus clientes y no escribe.
 

@@ -1,6 +1,6 @@
 # Spec 005: Autenticación y autorización de la API
 
-**Estado:** borrador
+**Estado:** implementada y verificada (2026-12-18)
 **Fecha:** 2026-12-10
 **Depende de:** spec 003 (API de sincronización), spec 004 (correcciones y conflictos), ADR-0007 (acceso a datos)
 
@@ -136,11 +136,30 @@ Antes del PR C hay un experimento corto: habilitar Managed Better Auth en la ram
 
 ## Registro de verificación
 
-Se completa al cerrar la spec, con la misma tabla de la 004 (Criterio, Estado, Evidencia).
+| Criterio | Estado | Evidencia |
+|---|---|---|
+| C1 | Verificado | Tests del verificador (`auth-verificador`): token válido, firma incorrecta y token caducado. |
+| C2 | Verificado | Tests del verificador: exige `sub`; el emisor se compara con el origen de la URL de Neon Auth. |
+| C3 | Verificado | Tests del verificador: emisor y audiencia distintos de los esperados se rechazan. |
+| C4 | Verificado | Tests del verificador remoto (`auth-verificador-remoto`) contra un JWKS local. |
+| C5 | Verificado | Tests de la guardia (`auth-guard`) y de `sync-auth`: proveedor caído responde 503 `auth_unavailable`, sin conceder acceso. |
+| C6 | Verificado | `sync-auth-cobertura.test.ts` (PR #60): recorre las rutas registradas y exige 401 sin token salvo `/health` y `/ready`. Probado con 4 mutaciones. |
+| C7–C13 | Verificado | Tests de `authorization` (decisión pura), `authorization-db`, `auth-guard` y `sync-auth` (rutas reales con base de datos). La matriz se probó con mutaciones en el PR E (#57); el cableado, en el PR F2 (#59). |
+| C14 | Verificado | Tests de la migración 004 (vínculo entrenador-cliente y `auth_user_id`). |
+| C15 | Verificado | `sync-auth-cobertura.test.ts` (PR #60): al cambiar el entrenador de un cliente, el mismo token pierde el acceso. Probado con una mutación que cachea el dueño. |
+| C16 | Verificado | 2026-12-17, contra `https://coachlink-api.onrender.com` con un token real de Neon Auth: cliente propio 200; cliente ajeno 403; token alterado 401; registro propio `applied`; reenvío `duplicate`; registro en cliente ajeno 403. Sin token: 401 con `WWW-Authenticate: Bearer`. |
+| C17 | Verificado | La sección «Autenticación» del README describe cabecera, expiración, 401, 403 y 503. |
+
+Las cuentas y filas de prueba creadas en producción para C16 se conservan hasta el cierre de la spec 006, por decisión explícita; ahí se borran.
 
 ## Desviaciones y hallazgos
 
-Ninguno todavía.
+- **Neon Auth exige `Origin` para registrarse e iniciar sesión por API.** Sin la cabecera responde `MISSING_ORIGIN`; con un origen no listado, `INVALID_ORIGIN` (403). Se añadió `https://coachlink-api.onrender.com` como dominio de confianza en Neon y se deja ahí.
+- **«Create user» de la consola de Neon no pide contraseña.** El usuario creado así no tiene contraseña; para probar C16 se creó la cuenta por `POST /sign-up/email`.
+- **`clientId` que no es uuid pasó de 400 a 403.** La autorización va antes que la validación, para no revelar qué clientes existen. Se actualizó el test de la spec 003 (C3) que esperaba 400.
+- **Un mutante equivalente.** Registrar `syncRoutes` con `app.register` dentro del plugin protegido sigue protegido (Fastify anida el registro en ese contexto). La mutación válida es registrarlo fuera del plugin.
+- **C6 tenía un hueco.** La primera versión del test no veía rutas registradas en la raíz ni comprobaba que las públicas siguieran siéndolo. Lo detectaron las propias mutaciones y se cerró en el PR #60 con `printRoutes`.
+- **Registro abierto.** Neon Auth permite crear cuentas a cualquiera. Es inocuo hoy (una cuenta sin perfil recibe 403 en todo) y se revisará con la spec 006.
 
 ## Pendiente tras esta spec
 

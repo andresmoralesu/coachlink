@@ -14,6 +14,7 @@ const todas = [
   "002_sync_seq",
   "003_corrects_device_op_id",
   "004_trainers_clients",
+  "005_invitations_client_contact",
 ];
 
 describe.skipIf(!url)("runMigrations", () => {
@@ -26,7 +27,7 @@ describe.skipIf(!url)("runMigrations", () => {
     await database.close();
   });
   beforeEach(async () => {
-    await sql`drop table if exists clients, trainers, workout_logs, temp_ok, kysely_migration, kysely_migration_lock`.execute(
+    await sql`drop table if exists invitations, clients, trainers, workout_logs, temp_ok, kysely_migration, kysely_migration_lock`.execute(
       database.db,
     );
   });

@@ -136,7 +136,7 @@ describe.skipIf(!url)("migración 004: entrenadores y clientes (spec 005, PR D)"
   it("se puede deshacer y rehacer", async () => {
     const migrator = createMigrator(database.db);
 
-    expect((await migrator.migrateDown()).error).toBeUndefined();
+    expect((await migrator.migrateTo("003_corrects_device_op_id")).error).toBeUndefined();
     const { rows: tras } = await sql<{ trainers: string | null; clients: string | null }>`
       SELECT to_regclass('trainers')::text AS trainers, to_regclass('clients')::text AS clients`.execute(
       database.db,

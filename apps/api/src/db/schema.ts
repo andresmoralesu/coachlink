@@ -25,10 +25,22 @@ export interface ClientsTable {
   trainer_id: string;
   auth_user_id: string | null;
   created_at: Generated<Date>;
+  name: string | null;
+  email: string | null;
+}
+
+export interface InvitationsTable {
+  id: string;
+  client_id: string;
+  code_hash: string;
+  expires_at: Date;
+  used_at: Date | null;
+  created_at: Generated<Date>;
 }
 
 export interface DatabaseSchema {
   workout_logs: WorkoutLogsTable;
   trainers: TrainersTable;
   clients: ClientsTable;
+  invitations: InvitationsTable;
 }

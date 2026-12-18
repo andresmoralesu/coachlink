@@ -20,7 +20,7 @@ Incluye una migración aditiva (003): una columna nullable y sus restricciones.
 
 ## Fuera de alcance
 
-- **Autenticación y autorización.** Sigue vigente lo de la 003: requisito previo de cualquier despliegue con usuarios reales.
+- **Autenticación y autorización.** Sigue vigente lo de la 003: requisito previo de cualquier despliegue con usuarios reales. Actualización (2026-12-17): cumplido por la spec 005-autenticacion-y-autorizacion.md.
 - **Borrados.** `deleted_at` sigue sin escribirse y la lectura lo sigue devolviendo siempre `null`. Un borrado como tipo de corrección (tombstone) se decide en una spec posterior.
 - **La "vista efectiva"** (qué corrección vale cuando hay varias): la resuelve el cliente a partir de `syncSeq`. El servidor solo guarda y entrega.
 - **El cliente:** la cola offline y su reacción a un 409. Esta spec solo documenta lo que el cliente debe hacer (C17).

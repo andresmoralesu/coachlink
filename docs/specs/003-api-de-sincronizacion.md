@@ -17,7 +17,7 @@ Es también la primera migración aditiva real del proyecto (002): añade una co
 
 ## Fuera de alcance
 
-- **Autenticación y autorización.** El servicio es público, así que cualquiera que conozca un `clientId` puede leer y escribir sus registros. Por ahora las pruebas se hacen con usuarios y datos de prueba, que no son reales (ver C11). Antes de abrir la aplicación a usuarios finales hay que escribir y cumplir una spec de autenticación y autorización que proteja sus datos; esa spec es requisito previo de cualquier despliegue con usuarios reales.
+- **Autenticación y autorización.** El servicio es público, así que cualquiera que conozca un `clientId` puede leer y escribir sus registros. Por ahora las pruebas se hacen con usuarios y datos de prueba, que no son reales (ver C11). Antes de abrir la aplicación a usuarios finales hay que escribir y cumplir una spec de autenticación y autorización que proteja sus datos; esa spec es requisito previo de cualquier despliegue con usuarios reales. Actualización (2026-12-17): superado por la spec 005-autenticacion-y-autorizacion.md, que protege las rutas de sincronización con autenticación y autorización. Este texto se conserva como estaba en su momento.
 - **Editar y borrar.** Los registros son solo de inserción. `deleted_at` existe en la tabla pero ninguna operación de esta spec lo escribe; la lectura lo devuelve (siempre `null`) para no cerrar la puerta a los borrados. Las correcciones se modelarán en una spec posterior como filas nuevas que referencian a la original.
 - **Vista del entrenador** (leer varios clientes) y variaciones propuestas por IA.
 - **El cliente:** la cola offline y la lógica de reintentos de la app.

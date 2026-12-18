@@ -8,12 +8,13 @@ import {
 } from "../src/cuentas-db.js";
 import { createDatabase, type Database } from "../src/database.js";
 import { createMigrator } from "../src/db/migrator.js";
-import { hashCodigo, VIGENCIA_INVITACION_MS } from "../src/invitaciones.js";
+import { hashCodigo } from "../src/invitaciones.js";
 
 const url = process.env.DATABASE_URL ?? "";
 const noop = () => undefined;
 const ahora = new Date("2026-12-18T12:00:00.000Z");
-const venceEn = new Date(ahora.getTime() + VIGENCIA_INVITACION_MS);
+// Literal a propósito: si se calculara con la constante del código, cambiarla no rompería nada.
+const venceEn = new Date("2026-12-25T12:00:00.000Z");
 
 describe.skipIf(!url)("operaciones de cuenta del entrenador (spec 006, PR C1)", () => {
   let database: Database;

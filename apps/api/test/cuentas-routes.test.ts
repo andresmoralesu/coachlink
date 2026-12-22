@@ -1,5 +1,10 @@
-import { randomUUID } from "node:crypto";
-import { AccountErrorResponse, TrainerResponse } from "@coachlink/contracts";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  AccountErrorResponse,
+  CreateClientResponse,
+  InvalidRequestResponse,
+  TrainerResponse,
+} from "@coachlink/contracts";
 import type { FastifyInstance } from "fastify";
 import { createLocalJWKSet } from "jose";
 import { sql } from "kysely";
@@ -137,6 +142,205 @@ describe.skipIf(!url)("rutas de cuentas (spec 006, PR D)", () => {
         .select(["id", "auth_user_id"])
         .execute();
       expect(filas).toEqual([{ id: trainerId, auth_user_id: "sub-ana" }]);
+    });
+  });
+
+  describe("POST /clients", () => {
+    // Siete días en milisegundos, escrito a mano: si se importara la constante del código, el test
+    // daría por bueno cualquier valor que ella tuviera.
+    const SIETE_DIAS_MS = 7 * 24 * 60 * 60 * 1000;
+
+    async function altaDeCliente(sub: string, payload?: unknown) {
+      return app.inject({
+        method: "POST",
+        url: "/clients",
+        headers: await conToken(sub),
+        ...(payload === undefined ? {} : { payload: payload as object }),
+      });
+    }
+
+    it("el entrenador da de alta a un cliente: 201 con clientId y code, y las filas (C4)", async () => {
+      await sembrarEntrenador("sub-otro-entrenador");
+      const entrenador = await sembrarEntrenador("sub-entrenador");
+
+      const antes = Date.now();
+      const respuesta = await altaDeCliente("sub-entrenador", {
+        name: "Ana Pérez",
+        email: "ana@example.com",
+      });
+      const despues = Date.now();
+
+      expect(respuesta.statusCode).toBe(201);
+      const { clientId } = CreateClientResponse.parse(respuesta.json());
+      const clientes = await database.db
+        .selectFrom("clients")
+        .select(["id", "trainer_id", "auth_user_id", "name", "email"])
+        .execute();
+      expect(clientes).toEqual([
+        {
+          id: clientId,
+          trainer_id: entrenador,
+          auth_user_id: null,
+          name: "Ana Pérez",
+          email: "ana@example.com",
+        },
+      ]);
+      const invitaciones = await database.db
+        .selectFrom("invitations")
+        .select(["client_id", "used_at", "expires_at"])
+        .execute();
+      expect(invitaciones).toHaveLength(1);
+      expect(invitaciones[0]).toMatchObject({ client_id: clientId, used_at: null });
+      const vence = invitaciones[0]?.expires_at.getTime() ?? 0;
+      expect(vence).toBeGreaterThanOrEqual(antes + SIETE_DIAS_MS);
+      expect(vence).toBeLessThanOrEqual(despues + SIETE_DIAS_MS);
+    });
+
+    it("el código no se guarda en claro: solo su hash SHA-256 (C6)", async () => {
+      await sembrarEntrenador("sub-entrenador");
+
+      const respuesta = await altaDeCliente("sub-entrenador", { name: "Ana" });
+
+      const { code } = CreateClientResponse.parse(respuesta.json());
+      // 43 caracteres base64url son 32 bytes: 256 bits de entropía, el doble del mínimo de la spec.
+      expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      const { rows } = await sql<{ fila: string }>`
+        SELECT row_to_json(i)::text AS fila FROM invitations i
+        UNION ALL SELECT row_to_json(c)::text FROM clients c
+        UNION ALL SELECT row_to_json(t)::text FROM trainers t`.execute(database.db);
+      expect(rows.length).toBeGreaterThan(0);
+      for (const { fila } of rows) {
+        expect(fila).not.toContain(code);
+      }
+      const invitaciones = await database.db
+        .selectFrom("invitations")
+        .select("code_hash")
+        .execute();
+      expect(invitaciones).toEqual([
+        { code_hash: createHash("sha256").update(code).digest("hex") },
+      ]);
+    });
+
+    it("recorta el nombre y el correo y guarda el correo en minúsculas (C4)", async () => {
+      await sembrarEntrenador("sub-entrenador");
+
+      const respuesta = await altaDeCliente("sub-entrenador", {
+        name: "  Ana Pérez  ",
+        email: "  ANA@Example.COM ",
+      });
+
+      expect(respuesta.statusCode).toBe(201);
+      const clientes = await database.db.selectFrom("clients").select(["name", "email"]).execute();
+      expect(clientes).toEqual([{ name: "Ana Pérez", email: "ana@example.com" }]);
+    });
+
+    it("el correo es opcional: sin él se guarda null (C4)", async () => {
+      await sembrarEntrenador("sub-entrenador");
+
+      const respuesta = await altaDeCliente("sub-entrenador", { name: "Ana" });
+
+      expect(respuesta.statusCode).toBe(201);
+      const clientes = await database.db.selectFrom("clients").select(["name", "email"]).execute();
+      expect(clientes).toEqual([{ name: "Ana", email: null }]);
+    });
+
+    it("acepta un nombre de exactamente 80 caracteres (C4)", async () => {
+      await sembrarEntrenador("sub-entrenador");
+
+      const respuesta = await altaDeCliente("sub-entrenador", { name: "a".repeat(80) });
+
+      expect(respuesta.statusCode).toBe(201);
+    });
+
+    it.each([
+      ["un nombre vacío", { name: "" }, "name"],
+      ["un nombre de solo espacios", { name: "   " }, "name"],
+      ["un nombre de 81 caracteres", { name: "a".repeat(81) }, "name"],
+      ["un cuerpo sin nombre", { email: "ana@example.com" }, "name"],
+      ["un correo sin formato válido", { name: "Ana", email: "esto-no-es-un-correo" }, "email"],
+      ["un correo vacío", { name: "Ana", email: "" }, "email"],
+    ])(
+      "con %s responde 400 invalid_request y no se escribe nada (C4)",
+      async (_caso, payload, campo) => {
+        await sembrarEntrenador("sub-entrenador");
+
+        const respuesta = await altaDeCliente("sub-entrenador", payload);
+
+        expect(respuesta.statusCode).toBe(400);
+        const { issues } = InvalidRequestResponse.parse(respuesta.json());
+        expect(issues.map((issue) => issue.path)).toContain(campo);
+        expect(await contar("clients")).toBe(0);
+        expect(await contar("invitations")).toBe(0);
+      },
+    );
+
+    it("sin cuerpo responde 400 invalid_request y no se escribe nada (C4)", async () => {
+      await sembrarEntrenador("sub-entrenador");
+
+      const respuesta = await altaDeCliente("sub-entrenador");
+
+      expect(respuesta.statusCode).toBe(400);
+      expect(InvalidRequestResponse.parse(respuesta.json()).error).toBe("invalid_request");
+      expect(await contar("clients")).toBe(0);
+    });
+
+    it("ignora los campos que no son del cliente: el entrenador sale del token (C4)", async () => {
+      const entrenador = await sembrarEntrenador("sub-entrenador");
+      const ajeno = await sembrarEntrenador("sub-otro-entrenador");
+
+      const respuesta = await altaDeCliente("sub-entrenador", {
+        name: "Ana",
+        trainer_id: ajeno,
+        auth_user_id: "sub-intruso",
+      });
+
+      expect(respuesta.statusCode).toBe(201);
+      const clientes = await database.db
+        .selectFrom("clients")
+        .select(["trainer_id", "auth_user_id"])
+        .execute();
+      expect(clientes).toEqual([{ trainer_id: entrenador, auth_user_id: null }]);
+    });
+
+    it("un cliente no da de alta a nadie: 403 forbidden y no se escribe nada (C5)", async () => {
+      const entrenador = await sembrarEntrenador("sub-entrenador");
+      await sembrarCliente(entrenador, "sub-cliente");
+
+      const respuesta = await altaDeCliente("sub-cliente", { name: "Otro" });
+
+      expect(respuesta.statusCode).toBe(403);
+      expect(AccountErrorResponse.parse(respuesta.json())).toEqual({ error: "forbidden" });
+      expect(await contar("clients")).toBe(1);
+      expect(await contar("invitations")).toBe(0);
+    });
+
+    it("una cuenta sin perfil no da de alta a nadie: 403 forbidden y no se escribe nada (C5)", async () => {
+      const respuesta = await altaDeCliente("sub-sin-perfil", { name: "Otro" });
+
+      expect(respuesta.statusCode).toBe(403);
+      expect(AccountErrorResponse.parse(respuesta.json())).toEqual({ error: "forbidden" });
+      expect(await contar("trainers")).toBe(0);
+      expect(await contar("clients")).toBe(0);
+      expect(await contar("invitations")).toBe(0);
+    });
+
+    it("la autorización va antes que la validación: quien no puede recibe 403 aunque el cuerpo sea inválido", async () => {
+      const respuesta = await altaDeCliente("sub-sin-perfil", { name: "" });
+
+      expect(respuesta.statusCode).toBe(403);
+    });
+
+    it("sin token responde 401 y no se escribe nada", async () => {
+      await sembrarEntrenador("sub-entrenador");
+
+      const respuesta = await app.inject({
+        method: "POST",
+        url: "/clients",
+        payload: { name: "Ana" },
+      });
+
+      expect(respuesta.statusCode).toBe(401);
+      expect(await contar("clients")).toBe(0);
     });
   });
 });

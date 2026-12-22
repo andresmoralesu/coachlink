@@ -18,6 +18,23 @@ const noop = () => undefined;
 // para hacerla pública hay que añadirla aquí a propósito, y esa línea se ve en la revisión.
 const PUBLICAS = new Set(["GET /health", "HEAD /health", "GET /ready", "HEAD /ready"]);
 
+// printRoutes anida las rutas que comparten prefijo: los hijos se imprimen relativos a su padre
+// ("/clients" y debajo "/:clientId/logs"). Hay que reconstruir la URL completa con la profundidad.
+function rutasDelArbol(arbol: string) {
+  const prefijos: string[] = [];
+  const rutas: { metodo: string; url: string }[] = [];
+  for (const linea of arbol.split("\n")) {
+    const m = /^((?:│ {3}| {4})*)(?:├── |└── )(\S+)(?: \(([^)]+)\))?$/u.exec(linea);
+    if (!m || m[2] === undefined) continue;
+    const profundidad = (m[1] ?? "").length / 4;
+    prefijos.length = profundidad;
+    const url = (prefijos[profundidad - 1] ?? "") + m[2];
+    prefijos[profundidad] = url;
+    for (const metodo of m[3]?.split(", ") ?? []) rutas.push({ metodo, url });
+  }
+  return rutas;
+}
+
 describe("C6: ninguna ruta se queda sin proteger (spec 005)", () => {
   it("toda ruta registrada responde 401 sin token, salvo las públicas declaradas", async () => {
     const app = buildApp({
@@ -29,16 +46,8 @@ describe("C6: ninguna ruta se queda sin proteger (spec 005)", () => {
     await app.ready();
 
     // printRoutes ve todas las rutas de la aplicación arrancada, estén registradas donde estén:
-    // en la raíz o dentro de un plugin. Cada línea es "<ruta> (<métodos>)".
-    const rutas = app
-      .printRoutes({ commonPrefix: false })
-      .split("\n")
-      .flatMap((linea) => {
-        const m = /(\/\S*) \(([^)]+)\)/.exec(linea);
-        if (!m?.[1] || !m[2]) return [];
-        const ruta = m[1];
-        return m[2].split(", ").map((metodo) => ({ metodo, url: ruta }));
-      });
+    // en la raíz o dentro de un plugin.
+    const rutas = rutasDelArbol(app.printRoutes({ commonPrefix: false }));
     const nombre = (r: { metodo: string; url: string }) => `${r.metodo} ${r.url}`;
 
     const protegidas = rutas.filter((r) => !PUBLICAS.has(nombre(r)));
@@ -53,9 +62,15 @@ describe("C6: ninguna ruta se queda sin proteger (spec 005)", () => {
     // Sin estos suelos, un cambio que dejara de registrar rutas haría pasar el test en vacío.
     expect(protegidas.map(nombre).sort()).toEqual([
       "GET /clients/:clientId/changes",
+      "GET /me",
       "HEAD /clients/:clientId/changes",
+      "HEAD /me",
+      "POST /clients",
       "POST /clients/:clientId/logs",
+      "POST /invitations/redeem",
+      "POST /trainers",
     ]);
+
     expect(publicas.map(nombre).sort()).toEqual([...PUBLICAS].sort());
 
     // Y las públicas responden de verdad sin token: una guardia puesta en la raíz las taparía.

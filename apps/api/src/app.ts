@@ -1,8 +1,9 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import type { VerificadorDeToken } from "./auth.js";
-import { guardiaDeCliente } from "./auth-guard.js";
+import { guardiaDeCliente, guardiaDeIdentidad } from "./auth-guard.js";
 import type { Config } from "./config.js";
 import type { Database } from "./database.js";
+import { cuentasRoutes } from "./routes/cuentas.js";
 import { healthRoutes } from "./routes/health.js";
 import { readyRoutes } from "./routes/ready.js";
 import { syncRoutes } from "./routes/sync.js";
@@ -60,6 +61,12 @@ export function buildApp(options: AppOptions): FastifyInstance {
       guardiaDeCliente({ verificador: options.verificador, db: options.database.db }),
     );
     protegidas.register(syncRoutes, { db: options.database.db });
+  });
+  // Las rutas de cuenta (spec 006) llevan la guardia de identidad: solo comprueban el token, y qué
+  // puede hacer cada cuenta lo decide la ruta. Es un plugin aparte: no cuelgan de /clients/:clientId.
+  app.register(async (cuentas) => {
+    cuentas.addHook("onRequest", guardiaDeIdentidad({ verificador: options.verificador }));
+    cuentas.register(cuentasRoutes, { db: options.database.db });
   });
   return app;
 }

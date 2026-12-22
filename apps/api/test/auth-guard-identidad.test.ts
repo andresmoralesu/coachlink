@@ -163,6 +163,35 @@ describe("guardia de identidad (spec 006, D7)", () => {
     expect(respuesta.json()).toEqual({ sub: "sub-ana" });
   });
 
+  // La guardia rechaza por sí misma lo que no es un `Bearer <token>`: no delega esa decisión en el
+  // verificador. Con uno permisivo (como el que alguien podría poner en desarrollo), una petición
+  // sin credenciales utilizables no debe pasar ni llegar a consultarlo.
+  it.each([
+    ["ninguna cabecera", undefined],
+    ["un esquema que no es Bearer", "Basic dXNlcjpwYXNz"],
+    ["Bearer sin token", "Bearer"],
+    ["Bearer con dos tokens", "Bearer uno dos"],
+    ["un prefijo antes de Bearer", "Token Bearer abc"],
+  ])("con %s responde 401 por sí misma, sin consultar al verificador", async (_caso, cabecera) => {
+    let llamadas = 0;
+    appConGuardia({
+      verificar: async () => {
+        llamadas += 1;
+        return { sub: "sub-cualquiera" };
+      },
+    });
+
+    const respuesta = await app.inject({
+      method: "GET",
+      url: "/quien-soy",
+      headers: cabecera === undefined ? {} : { authorization: cabecera },
+    });
+
+    expect(respuesta.statusCode).toBe(401);
+    expect(llamadas).toBe(0);
+    expect(rutaAlcanzada).toBe(0);
+  });
+
   it("subDe falla cerrado si la petición no pasó por la guardia", () => {
     const sinGuardia = {} as FastifyRequest;
 

@@ -53,9 +53,15 @@ describe("C6: ninguna ruta se queda sin proteger (spec 005)", () => {
     // Sin estos suelos, un cambio que dejara de registrar rutas haría pasar el test en vacío.
     expect(protegidas.map(nombre).sort()).toEqual([
       "GET /clients/:clientId/changes",
+      "GET /me",
       "HEAD /clients/:clientId/changes",
+      "HEAD /me",
+      "POST /clients",
       "POST /clients/:clientId/logs",
+      "POST /invitations/redeem",
+      "POST /trainers",
     ]);
+
     expect(publicas.map(nombre).sort()).toEqual([...PUBLICAS].sort());
 
     // Y las públicas responden de verdad sin token: una guardia puesta en la raíz las taparía.

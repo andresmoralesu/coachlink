@@ -1,16 +1,32 @@
 import {
+  type AccountErrorCode,
   type AccountErrorResponse,
   CreateClientRequest,
   type CreateClientResponse,
   type InvalidRequestResponse,
+  RedeemRequest,
+  type RedeemResponse,
   type TrainerResponse,
 } from "@coachlink/contracts";
 import type { FastifyPluginAsync } from "fastify";
 import { subDe } from "../auth-guard.js";
 import { decidir } from "../authorization.js";
 import { resolverPerfil } from "../authorization-db.js";
+import { canjearInvitacion, type ResultadoCanje } from "../canje-db.js";
 import { crearClienteConInvitacion, hacerseEntrenador } from "../cuentas-db.js";
 import type { Database } from "../database.js";
+
+/** Cada resultado de un canje fallido, con su código HTTP y su error. Un código, un significado. */
+const ERRORES_DE_CANJE = {
+  codigo_invalido: [400, "invalid_code"],
+  ya_tiene_perfil: [409, "already_has_profile"],
+  no_encontrada: [404, "invitation_not_found"],
+  expirada: [410, "invitation_expired"],
+  ya_usada: [409, "invitation_already_used"],
+} as const satisfies Record<
+  Exclude<ResultadoCanje["resultado"], "canjeada">,
+  readonly [number, AccountErrorCode]
+>;
 
 export interface CuentasRoutesOptions {
   db: Database["db"];
@@ -65,5 +81,36 @@ export const cuentasRoutes: FastifyPluginAsync<CuentasRoutesOptions> = async (ap
     });
     const respuesta: CreateClientResponse = { clientId, code };
     return reply.code(201).send(respuesta);
+  });
+
+  // Cualquier cuenta con un código puede intentar canjearlo. No se autoriza antes con la matriz:
+  // el canje decide con los datos bajo bloqueo y en el orden de la spec (D6): formato, perfil,
+  // existencia, caducidad y uso. Un 403 previo cambiaría esas respuestas por otras. La cuenta sale
+  // del token, nunca del cuerpo.
+  app.post("/invitations/redeem", async (request, reply) => {
+    const cuerpo = RedeemRequest.safeParse(request.body);
+    if (!cuerpo.success) {
+      const respuesta: InvalidRequestResponse = {
+        error: "invalid_request",
+        issues: cuerpo.error.issues.map((issue) => ({
+          path: issue.path.join("."),
+          message: issue.message,
+        })),
+      };
+      return reply.code(400).send(respuesta);
+    }
+
+    const resultado = await canjearInvitacion(options.db, {
+      sub: subDe(request),
+      code: cuerpo.data.code,
+    });
+
+    if (resultado.resultado === "canjeada") {
+      const respuesta: RedeemResponse = { clientId: resultado.clientId };
+      return reply.code(200).send(respuesta);
+    }
+    const [estado, error] = ERRORES_DE_CANJE[resultado.resultado];
+    const respuesta: AccountErrorResponse = { error };
+    return reply.code(estado).send(respuesta);
   });
 };

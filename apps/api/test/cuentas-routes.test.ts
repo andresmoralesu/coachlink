@@ -3,6 +3,7 @@ import {
   AccountErrorResponse,
   CreateClientResponse,
   InvalidRequestResponse,
+  RedeemResponse,
   TrainerResponse,
 } from "@coachlink/contracts";
 import type { FastifyInstance } from "fastify";
@@ -11,6 +12,7 @@ import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import { crearVerificador, type VerificadorDeToken } from "../src/auth.js";
+import { crearClienteConInvitacion } from "../src/cuentas-db.js";
 import { createDatabase, type Database } from "../src/database.js";
 import { createMigrator } from "../src/db/migrator.js";
 import { type AuthDePrueba, crearAuthDePrueba } from "./auth-helpers.js";
@@ -341,6 +343,212 @@ describe.skipIf(!url)("rutas de cuentas (spec 006, PR D)", () => {
 
       expect(respuesta.statusCode).toBe(401);
       expect(await contar("clients")).toBe(0);
+    });
+  });
+
+  describe("POST /invitations/redeem", () => {
+    // Fecha literal: una invitación creada el 1 de enero vence el 8, mucho antes de hoy.
+    const creadaHaceMucho = new Date("2026-01-01T00:00:00.000Z");
+    const inexistente = "A".repeat(43);
+
+    /** Un cliente nuevo de un entrenador nuevo, con su invitación vigente (o creada en `ahora`). */
+    async function invitar(ahora?: Date) {
+      const trainerId = await sembrarEntrenador(`sub-entrenador-${randomUUID()}`);
+      return crearClienteConInvitacion(database.db, {
+        trainerId,
+        name: "Ana",
+        ...(ahora === undefined ? {} : { ahora }),
+      });
+    }
+
+    async function canjear(sub: string, payload?: unknown) {
+      return app.inject({
+        method: "POST",
+        url: "/invitations/redeem",
+        headers: await conToken(sub),
+        ...(payload === undefined ? {} : { payload: payload as object }),
+      });
+    }
+
+    async function cuentasDeLosClientes() {
+      return database.db.selectFrom("clients").select(["id", "auth_user_id"]).execute();
+    }
+
+    async function usosDeLasInvitaciones() {
+      const filas = await database.db.selectFrom("invitations").select("used_at").execute();
+      return filas.map((fila) => fila.used_at);
+    }
+
+    it("una cuenta sin perfil canjea un código válido y queda como ese cliente (C7)", async () => {
+      const { clientId, code } = await invitar();
+
+      const respuesta = await canjear("sub-ana", { code });
+
+      expect(respuesta.statusCode).toBe(200);
+      expect(RedeemResponse.parse(respuesta.json())).toEqual({ clientId });
+      expect(await cuentasDeLosClientes()).toEqual([{ id: clientId, auth_user_id: "sub-ana" }]);
+      const usos = await usosDeLasInvitaciones();
+      expect(usos).toHaveLength(1);
+      expect(usos[0]).toBeInstanceOf(Date);
+    });
+
+    it("tras el canje la cuenta lee los cambios de su cliente y sigue sin poder leer los de otro (C7)", async () => {
+      const { clientId, code } = await invitar();
+      const ajeno = await invitar();
+      async function leerCambios(id: string) {
+        const respuesta = await app.inject({
+          method: "GET",
+          url: `/clients/${id}/changes`,
+          headers: await conToken("sub-ana"),
+        });
+        return respuesta.statusCode;
+      }
+
+      expect(await leerCambios(clientId)).toBe(403);
+      await canjear("sub-ana", { code });
+
+      // Que la guardia la deje pasar es lo que importa aquí: qué devuelva la ruta es de otra spec.
+      expect([401, 403]).not.toContain(await leerCambios(clientId));
+      expect(await leerCambios(ajeno.clientId)).toBe(403);
+    });
+
+    it("repetir el canje con la misma cuenta y el mismo código es idempotente (C8)", async () => {
+      const { clientId, code } = await invitar();
+
+      const primera = await canjear("sub-ana", { code });
+      const usoTrasLaPrimera = await usosDeLasInvitaciones();
+      const segunda = await canjear("sub-ana", { code });
+
+      expect(primera.statusCode).toBe(200);
+      expect(segunda.statusCode).toBe(200);
+      expect(segunda.json()).toEqual({ clientId });
+      expect(await usosDeLasInvitaciones()).toEqual(usoTrasLaPrimera);
+      expect(await cuentasDeLosClientes()).toEqual([{ id: clientId, auth_user_id: "sub-ana" }]);
+    });
+
+    it("un código mal formado responde 400 invalid_code (C9)", async () => {
+      await invitar();
+
+      const respuesta = await canjear("sub-ana", { code: "esto-no-es-un-codigo" });
+
+      expect(respuesta.statusCode).toBe(400);
+      expect(respuesta.json()).toEqual({ error: "invalid_code" });
+    });
+
+    it("un código bien formado que no existe responde 404 invitation_not_found (C9)", async () => {
+      await invitar();
+
+      const respuesta = await canjear("sub-ana", { code: inexistente });
+
+      expect(respuesta.statusCode).toBe(404);
+      expect(respuesta.json()).toEqual({ error: "invitation_not_found" });
+    });
+
+    it("un código vencido responde 410 invitation_expired y no vincula a nadie (C9)", async () => {
+      const { code } = await invitar(creadaHaceMucho);
+
+      const respuesta = await canjear("sub-ana", { code });
+
+      expect(respuesta.statusCode).toBe(410);
+      expect(respuesta.json()).toEqual({ error: "invitation_expired" });
+      expect((await cuentasDeLosClientes()).map((c) => c.auth_user_id)).toEqual([null]);
+    });
+
+    it("un código ya usado por otra cuenta responde 409 invitation_already_used (C9)", async () => {
+      const { clientId, code } = await invitar();
+      await canjear("sub-ana", { code });
+
+      const respuesta = await canjear("sub-beto", { code });
+
+      expect(respuesta.statusCode).toBe(409);
+      expect(respuesta.json()).toEqual({ error: "invitation_already_used" });
+      expect(await cuentasDeLosClientes()).toEqual([{ id: clientId, auth_user_id: "sub-ana" }]);
+    });
+
+    it("un entrenador no puede canjear: 409 already_has_profile y la invitación queda sin usar (C10)", async () => {
+      const { code } = await invitar();
+      await sembrarEntrenador("sub-entrenador-que-canjea");
+
+      const respuesta = await canjear("sub-entrenador-que-canjea", { code });
+
+      expect(respuesta.statusCode).toBe(409);
+      expect(respuesta.json()).toEqual({ error: "already_has_profile" });
+      expect(await usosDeLasInvitaciones()).toEqual([null]);
+      expect((await cuentasDeLosClientes()).map((c) => c.auth_user_id)).toEqual([null]);
+    });
+
+    it("quien ya es otro cliente no puede canjear una segunda invitación (C10)", async () => {
+      const entrenador = await sembrarEntrenador("sub-entrenador");
+      const propio = await sembrarCliente(entrenador, "sub-ana");
+      const { clientId, code } = await invitar();
+
+      const respuesta = await canjear("sub-ana", { code });
+
+      expect(respuesta.statusCode).toBe(409);
+      expect(respuesta.json()).toEqual({ error: "already_has_profile" });
+      const clientes = await cuentasDeLosClientes();
+      expect(clientes).toHaveLength(2);
+      expect(clientes).toContainEqual({ id: propio, auth_user_id: "sub-ana" });
+      expect(clientes).toContainEqual({ id: clientId, auth_user_id: null });
+    });
+
+    it("el formato va antes que el perfil: un entrenador con un código roto recibe 400 invalid_code (D6)", async () => {
+      await sembrarEntrenador("sub-entrenador");
+
+      const respuesta = await canjear("sub-entrenador", { code: "roto" });
+
+      expect(respuesta.statusCode).toBe(400);
+      expect(respuesta.json()).toEqual({ error: "invalid_code" });
+    });
+
+    it("el perfil va antes que la existencia: un entrenador con un código inexistente recibe 409 already_has_profile (D6)", async () => {
+      await sembrarEntrenador("sub-entrenador");
+
+      const respuesta = await canjear("sub-entrenador", { code: inexistente });
+
+      expect(respuesta.statusCode).toBe(409);
+      expect(respuesta.json()).toEqual({ error: "already_has_profile" });
+    });
+
+    it.each([
+      ["una petición sin cuerpo", undefined],
+      ["un cuerpo sin code", {}],
+      ["un code que no es texto", { code: 123 }],
+    ])("con %s responde 400 invalid_request y no se escribe nada", async (_caso, payload) => {
+      await invitar();
+
+      const respuesta = await canjear("sub-ana", payload);
+
+      expect(respuesta.statusCode).toBe(400);
+      expect(InvalidRequestResponse.parse(respuesta.json()).error).toBe("invalid_request");
+      expect(await usosDeLasInvitaciones()).toEqual([null]);
+      expect((await cuentasDeLosClientes()).map((c) => c.auth_user_id)).toEqual([null]);
+    });
+
+    it("ignora los campos que no son el código: la cuenta sale del token", async () => {
+      const { clientId, code } = await invitar();
+
+      const respuesta = await canjear("sub-ana", {
+        code,
+        auth_user_id: "sub-intruso",
+        clientId: randomUUID(),
+      });
+
+      expect(respuesta.statusCode).toBe(200);
+      expect(await cuentasDeLosClientes()).toEqual([{ id: clientId, auth_user_id: "sub-ana" }]);
+    });
+
+    it("sin token responde 401 y la invitación queda sin usar", async () => {
+      const { code } = await invitar();
+
+      const respuesta = await app.inject({
+        method: "POST",
+        url: "/invitations/redeem",
+        payload: { code },
+      });
+
+      expect(respuesta.statusCode).toBe(401);
+      expect(await usosDeLasInvitaciones()).toEqual([null]);
     });
   });
 });

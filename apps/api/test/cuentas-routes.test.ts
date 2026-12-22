@@ -3,6 +3,7 @@ import {
   AccountErrorResponse,
   CreateClientResponse,
   InvalidRequestResponse,
+  MeResponse,
   RedeemResponse,
   TrainerResponse,
 } from "@coachlink/contracts";
@@ -549,6 +550,94 @@ describe.skipIf(!url)("rutas de cuentas (spec 006, PR D)", () => {
 
       expect(respuesta.statusCode).toBe(401);
       expect(await usosDeLasInvitaciones()).toEqual([null]);
+    });
+  });
+
+  describe("GET /me", () => {
+    async function pedirMe(sub: string, url = "/me") {
+      return app.inject({ method: "GET", url, headers: await conToken(sub) });
+    }
+
+    it("un entrenador recibe su rol y su trainerId (C15)", async () => {
+      const trainerId = await sembrarEntrenador("sub-entrenador");
+
+      const respuesta = await pedirMe("sub-entrenador");
+
+      expect(respuesta.statusCode).toBe(200);
+      expect(MeResponse.parse(respuesta.json())).toEqual({ role: "trainer", trainerId });
+      expect(respuesta.json()).toEqual({ role: "trainer", trainerId });
+    });
+
+    it("un cliente recibe su rol y su clientId (C15)", async () => {
+      const entrenador = await sembrarEntrenador("sub-entrenador");
+      const clientId = await sembrarCliente(entrenador, "sub-ana");
+
+      const respuesta = await pedirMe("sub-ana");
+
+      expect(respuesta.statusCode).toBe(200);
+      expect(MeResponse.parse(respuesta.json())).toEqual({ role: "client", clientId });
+      expect(respuesta.json()).toEqual({ role: "client", clientId });
+    });
+
+    it("una cuenta sin perfil recibe 404 no_profile y no se crea nada (C15)", async () => {
+      const respuesta = await pedirMe("sub-sin-perfil");
+
+      expect(respuesta.statusCode).toBe(404);
+      expect(respuesta.json()).toEqual({ error: "no_profile" });
+      expect(await contar("trainers")).toBe(0);
+      expect(await contar("clients")).toBe(0);
+    });
+
+    it("un cliente sin vincular no es de nadie: su cuenta sigue sin perfil (C15)", async () => {
+      const entrenador = await sembrarEntrenador("sub-entrenador");
+      await sembrarCliente(entrenador, null);
+
+      const respuesta = await pedirMe("sub-ana");
+
+      expect(respuesta.statusCode).toBe(404);
+      expect(respuesta.json()).toEqual({ error: "no_profile" });
+    });
+
+    it("devuelve el perfil de la cuenta del token, no el de otra", async () => {
+      await sembrarEntrenador("sub-primero");
+      const segundo = await sembrarEntrenador("sub-segundo");
+
+      const respuesta = await pedirMe("sub-segundo");
+
+      expect(respuesta.json()).toEqual({ role: "trainer", trainerId: segundo });
+    });
+
+    it("ignora lo que venga en la URL: la cuenta sale del token", async () => {
+      await sembrarEntrenador("sub-otro");
+
+      const respuesta = await pedirMe("sub-sin-perfil", "/me?sub=sub-otro");
+
+      expect(respuesta.statusCode).toBe(404);
+      expect(respuesta.json()).toEqual({ error: "no_profile" });
+    });
+
+    it("una cuenta que figura como entrenador y como cliente recibe 403 forbidden", async () => {
+      const entrenador = await sembrarEntrenador("sub-doble");
+      await sembrarCliente(entrenador, "sub-doble");
+
+      const respuesta = await pedirMe("sub-doble");
+
+      expect(respuesta.statusCode).toBe(403);
+      expect(respuesta.json()).toEqual({ error: "forbidden" });
+    });
+
+    it("sin token responde 401", async () => {
+      await sembrarEntrenador("sub-entrenador");
+
+      const respuesta = await app.inject({ method: "GET", url: "/me" });
+
+      expect(respuesta.statusCode).toBe(401);
+    });
+
+    it("HEAD /me sin token también responde 401", async () => {
+      const respuesta = await app.inject({ method: "HEAD", url: "/me" });
+
+      expect(respuesta.statusCode).toBe(401);
     });
   });
 });

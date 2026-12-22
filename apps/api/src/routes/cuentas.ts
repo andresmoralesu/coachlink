@@ -4,6 +4,7 @@ import {
   CreateClientRequest,
   type CreateClientResponse,
   type InvalidRequestResponse,
+  type MeResponse,
   RedeemRequest,
   type RedeemResponse,
   type TrainerResponse,
@@ -112,5 +113,32 @@ export const cuentasRoutes: FastifyPluginAsync<CuentasRoutesOptions> = async (ap
     const [estado, error] = ERRORES_DE_CANJE[resultado.resultado];
     const respuesta: AccountErrorResponse = { error };
     return reply.code(estado).send(respuesta);
+  });
+
+  // Quién eres según nuestras tablas, no según el token (C15). Una cuenta sin perfil recibe 404:
+  // es lo normal tras registrarse y antes de elegir entre hacerse entrenador o canjear un código.
+  // Una cuenta que figura como entrenador y como cliente no debería existir (los bloqueos lo
+  // impiden): se trata como un error de permisos, no se adivina cuál de los dos es.
+  app.get("/me", async (request, reply) => {
+    const perfil = await resolverPerfil(options.db, subDe(request));
+
+    switch (perfil.tipo) {
+      case "entrenador": {
+        const respuesta: MeResponse = { role: "trainer", trainerId: perfil.trainerId };
+        return reply.code(200).send(respuesta);
+      }
+      case "cliente": {
+        const respuesta: MeResponse = { role: "client", clientId: perfil.clientId };
+        return reply.code(200).send(respuesta);
+      }
+      case "desconocido": {
+        const respuesta: AccountErrorResponse = { error: "no_profile" };
+        return reply.code(404).send(respuesta);
+      }
+      case "ambiguo": {
+        const respuesta: AccountErrorResponse = { error: "forbidden" };
+        return reply.code(403).send(respuesta);
+      }
+    }
   });
 };

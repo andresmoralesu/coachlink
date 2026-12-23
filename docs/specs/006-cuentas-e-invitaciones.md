@@ -1,6 +1,6 @@
 # Spec 006: Cuentas, perfiles e invitaciones
 
-**Estado:** borrador
+**Estado:** implementada y verificada (2026-12-23)
 **Fecha:** 2026-12-18
 **Depende de:** spec 005 (autenticación y autorización), spec 003 (API de sincronización)
 
@@ -70,12 +70,49 @@ Todos los criterios con base de datos se prueban contra Postgres real.
 3. **C. Operaciones de base de datos:** crear entrenador, crear cliente con invitación, reemitir, canjear, con bloqueo asesor; tests con Postgres real, incluidos los concurrentes (C11 y C12).
 4. **D. Rutas:** `POST /trainers`, `POST /clients`, `POST /invitations/redeem`, `GET /me`, con la guardia de identidad y sin la de `clientId`; C6 de la 005 en verde.
 5. **E. Reemisión:** `POST /clients/:clientId/invitations` con su acción de autorización (C13 y C14).
-6. **F. Verificación y cierre:** producción (C16), README, registro de verificación y limpieza de los datos de prueba, con acuerdo explícito.
+6. **F. Verificación y cierre:** producción (C18), README, registro de verificación y limpieza de los datos de prueba, con acuerdo explícito.
 
 ## Registro de verificación
 
-Se completa al cerrar la spec, con la misma tabla de la 005 (Criterio, Estado, Evidencia).
+| Criterio | Estado | Evidencia |
+|---|---|---|
+| C1, C2, C3 | Verificado | `cuentas-routes.test.ts` (PR #67): respuesta y filas, conteo de filas antes y después, y estado intacto en el 409. Las operaciones de base de datos, en `cuentas-db.test.ts` (PR #65) y la matriz, en `authorization-cuentas.test.ts` (PR #64). |
+| C4, C5 | Verificado | `cuentas-routes.test.ts` (PR #67): respuesta, filas, correo en minúsculas, recorte del nombre y un caso por cada cuenta que no puede (cliente, sin perfil). Mutaciones en las rutas, todas muertas salvo las equivalentes de abajo. |
+| C6 | Verificado | `invitaciones.test.ts` (código de 256 bits en base64url, 43 caracteres sin relleno; el hash es SHA-256 y no contiene el código), `cuentas-db.test.ts` (la fila guarda el hash y nunca el código) y la restricción de formato de la migración 005 (`migration-005-invitaciones.test.ts`, PR #63). |
+| C7, C8 | Verificado | `canje-db.test.ts` (PR #66) y rutas (PR #67): enlace, invitación usada, repetición idempotente y lectura posterior con la ruta de sincronización. |
+| C9, C10 | Verificado | Un test por código inservible con el estado antes y después, y por cada cuenta con perfil; el orden de comprobación de D6 queda fijado por tests. |
+| C11, C12 | Verificado | Tests concurrentes en `cuentas-db.test.ts` (PR #65) y `canje-db.test.ts` (PR #66), con `Promise.all` y repetidos. La mutación que quita el bloqueo se probó en esos PR. |
+| C13, C14 | Verificado | `cuentas-routes.test.ts` (PR #68): 14 tests de la reemisión, con el estado antes y después y la comprobación de que el código viejo responde 404. 7 mutaciones, todas muertas (incluida la que quita la comprobación previa: lo detecta el test del bloqueo de fila). |
+| C15 | Verificado | Tests de los tres casos de `GET /me` y del perfil ambiguo (PR #67). 6 mutaciones, todas muertas. |
+| C16 | Verificado | `sync-auth-cobertura.test.ts`: recorre las rutas reales y exige 401 sin token. Para ello hubo que arreglar su lectura del árbol de rutas (ver Desviaciones); la lista de rutas protegidas incluye las cinco nuevas. En producción, el paso 1 de C18 recibe 401 sin token. |
+| C17 | Verificado | La sección «Cuentas e invitaciones» del README describe las cinco rutas, cada respuesta y qué hace el cliente en cada una; el límite «sin cuentas ni invitaciones» se retiró. |
+| C18 | Verificado | 2026-12-23, contra `https://coachlink-api.onrender.com` (versión `37f1906`) con dos cuentas nuevas de Neon Auth: 20 de 20 pasos correctos. Sin token 401; hacerse entrenador 201 y repetirlo 200; `GET /me` del entrenador 200 y de una cuenta sin perfil 404; cuenta sin perfil no da de alta clientes 403; alta de cliente 201; código mal formado 400; reemisión 201 y código viejo 404; otro no reemite 403; canje con la otra cuenta 200 y repetido 200; un cliente no se hace entrenador 409; `GET /me` del cliente 200; reemitir con el cliente enlazado 409 `client_already_linked` y el propio cliente 403; el cliente escribe un registro (`applied`) y su entrenador lo lee; el entrenador no escribe 403. |
+
+La ejecución de C18 creó en producción: las cuentas `prueba-006-aa64ef-entrenador@example.com` y `prueba-006-aa64ef-cliente@example.com`, el entrenador `446c09ea-8351-41b1-8e9f-4e0424983403`, el cliente `52c59914-138f-4ac6-a0e5-2c2b5768ca6e` y un registro (`deviceOpId` `5b838c15-5ca7-4476-88e3-e4756a2eacdf`). El guion de verificación no forma parte del repositorio y no borra nada.
+
+**Datos de prueba en producción.** Siguen allí, junto con los de la spec 005 y el dominio de confianza `https://coachlink-api.onrender.com`, hasta que se acuerde expresamente su limpieza. La spec 005 prometía borrarlos al cerrar esta; queda pendiente por esa decisión.
 
 ## Desviaciones y hallazgos
 
-Ninguno todavía.
+- **El PR C se partió en dos** (C1: operaciones del entrenador y del cliente nuevo; C2: el canje), por tamaño.
+- **El orden de bloqueo es cuenta, cliente, invitación.** La invitación no se bloquea con `FOR UPDATE`: era redundante con el bloqueo del cliente y abría un interbloqueo con la reemisión. D5 (`UPDATE` condicionado) se cumple, pero la exclusión la dan esos bloqueos.
+- **D7 se aplicó a medias.** La reemisión usa la acción de la matriz como comprobación previa y luego la operación vuelve a comprobar al dueño con el cliente bloqueado. El canje no pasa por la matriz: un 403 previo cambiaría las respuestas de D6.
+- **C16 decía «sin cambios» y no fue exacto.** El test de la 005 usaba `printRoutes`, que imprime los hijos relativos a su padre; las rutas nuevas, que cuelgan de un plugin, salían sin prefijo y daban 404 en lugar de 401. Se arregló leyendo el árbol por profundidad (`rutasDelArbol`) y se actualizó la lista de rutas protegidas.
+- **`GET /me` con perfil ambiguo responde 403 `forbidden`**, no 404: una cuenta que figura como entrenador y cliente no debería existir y no se adivina cuál es.
+- **El canje con cuerpo mal formado responde 400 `invalid_request`**; `invalid_code` queda para un texto que llega pero no tiene el formato.
+- **Validación en dos capas.** Nombre recortado y de 1 a 80 caracteres, correo de hasta 254 caracteres con formato válido, todo en el contrato. En la base solo hay restricciones de longitud del nombre y de minúsculas del correo, como segunda barrera; el formato del correo no se comprueba allí.
+- **Reemisión: ids y clientes ajenos.** Un `clientId` que no es uuid responde 403, no 400, y un cliente ajeno que ya está enlazado responde 403, no 409, para no revelar qué clientes existen ni su estado. La comprobación previa antes de la operación bloqueante es necesaria: sin ella un entrenador ajeno tomaría el bloqueo de la fila del cliente (lo cubre un test que sostiene el bloqueo desde otra transacción).
+- **Mutantes equivalentes (sin test que los mate, por diseño):** `return reply;` por `return;` en la guardia de identidad; quitar `where used_at is null` en el borrado de la reemisión (todas las invitaciones del cliente se borran de todas formas); y quitar `if (perfil.tipo !== "entrenador")` en la ruta de reemisión, porque la matriz ya niega a quien no es entrenador y esa línea solo estrecha el tipo para TypeScript.
+- **Un test de la vigencia era una tautología** (comparaba el cálculo contra sí mismo); se cambió por una fecha literal.
+- **Un fallo concurrente podía contaminar a los tests siguientes**, y ocultar así la causa original. Los tests de base de datos empiezan cada uno con `TRUNCATE trainers CASCADE`, por eso solo se ejecutan contra una base local o de CI.
+- **Un título `wip(...)` quedó en `main`.** El PR E se fusionó con un solo commit y GitHub usó su mensaje como título. No se reescribe `main`; la próxima vez se edita el título en el cuadro del squash.
+- **Fastify rechaza con 400 un `POST` con `content-type: application/json` y cuerpo vacío**, antes de llegar a nuestro código. Se documentó en el README para el cliente móvil.
+- **La URL de Neon Auth es la de `AUTH_JWKS_URL` sin `/.well-known/jwks.json`.** Se usó así para la verificación de C18.
+
+## Pendiente tras esta spec
+
+- **Limpieza de los datos de prueba de producción** (las cuentas y filas de las specs 005 y 006), con acuerdo explícito.
+- **Registro abierto y autoservicio de entrenadores:** revisar el dominio de confianza, el registro abierto y los límites de uso (CORS, tasa de peticiones) antes de que haya datos reales.
+- Listado de clientes del entrenador y revocar o reasignar un vínculo.
+- Borrados (`deleted_at`) y clave foránea de `workout_logs` hacia `clients`.
+- Unificar los formatos de error de las rutas de cuentas y de sincronización.

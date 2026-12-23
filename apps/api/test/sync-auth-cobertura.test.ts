@@ -66,6 +66,7 @@ describe("C6: ninguna ruta se queda sin proteger (spec 005)", () => {
       "HEAD /clients/:clientId/changes",
       "HEAD /me",
       "POST /clients",
+      "POST /clients/:clientId/invitations",
       "POST /clients/:clientId/logs",
       "POST /invitations/redeem",
       "POST /trainers",

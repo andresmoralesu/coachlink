@@ -5,6 +5,7 @@ import {
   InvalidRequestResponse,
   MeResponse,
   RedeemResponse,
+  ReissueInvitationResponse,
   TrainerResponse,
 } from "@coachlink/contracts";
 import type { FastifyInstance } from "fastify";
@@ -21,7 +22,7 @@ import { type AuthDePrueba, crearAuthDePrueba } from "./auth-helpers.js";
 const url = process.env.DATABASE_URL ?? "";
 const noop = () => undefined;
 
-describe.skipIf(!url)("rutas de cuentas (spec 006, PR D)", () => {
+describe.skipIf(!url)("rutas de cuentas (spec 006)", () => {
   let database: Database;
   let auth: AuthDePrueba;
   let verificador: VerificadorDeToken;
@@ -638,6 +639,229 @@ describe.skipIf(!url)("rutas de cuentas (spec 006, PR D)", () => {
       const respuesta = await app.inject({ method: "HEAD", url: "/me" });
 
       expect(respuesta.statusCode).toBe(401);
+    });
+  });
+
+  describe("POST /clients/:clientId/invitations", () => {
+    // Siete días en milisegundos, escrito a mano (ver POST /clients).
+    const SIETE_DIAS_MS = 7 * 24 * 60 * 60 * 1000;
+
+    /** Un entrenador con un cliente sin cuenta, al que ya se le dio su primera invitación. */
+    async function darDeAlta(sub = `sub-entrenador-${randomUUID()}`) {
+      const trainerId = await sembrarEntrenador(sub);
+      const alta = await crearClienteConInvitacion(database.db, { trainerId, name: "Ana" });
+      return { sub, trainerId, clientId: alta.clientId, codigoInicial: alta.code };
+    }
+
+    async function reemitir(sub: string, clientId: string, payload?: unknown) {
+      return app.inject({
+        method: "POST",
+        url: `/clients/${clientId}/invitations`,
+        headers: await conToken(sub),
+        ...(payload === undefined ? {} : { payload: payload as object }),
+      });
+    }
+
+    async function hashesGuardados() {
+      const filas = await database.db.selectFrom("invitations").select("code_hash").execute();
+      return filas.map((fila) => fila.code_hash).sort();
+    }
+
+    const hashDe = (code: string) => createHash("sha256").update(code).digest("hex");
+
+    it("el entrenador recibe un código nuevo: 201 y la invitación vence en 7 días (C13)", async () => {
+      const { sub, clientId, codigoInicial } = await darDeAlta();
+
+      const antes = Date.now();
+      const respuesta = await reemitir(sub, clientId);
+      const despues = Date.now();
+
+      expect(respuesta.statusCode).toBe(201);
+      const { code } = ReissueInvitationResponse.parse(respuesta.json());
+      expect(respuesta.json()).toEqual({ code });
+      expect(code).not.toBe(codigoInicial);
+      const invitaciones = await database.db
+        .selectFrom("invitations")
+        .select(["client_id", "code_hash", "used_at", "expires_at"])
+        .execute();
+      expect(invitaciones).toHaveLength(1);
+      expect(invitaciones[0]).toMatchObject({
+        client_id: clientId,
+        code_hash: hashDe(code),
+        used_at: null,
+      });
+      const vence = invitaciones[0]?.expires_at.getTime() ?? 0;
+      expect(vence).toBeGreaterThanOrEqual(antes + SIETE_DIAS_MS);
+      expect(vence).toBeLessThanOrEqual(despues + SIETE_DIAS_MS);
+    });
+
+    it("reemitir otra vez borra la anterior: siempre queda una sola invitación (C13, D9)", async () => {
+      const { sub, clientId } = await darDeAlta();
+
+      const primera = ReissueInvitationResponse.parse((await reemitir(sub, clientId)).json());
+      const segunda = ReissueInvitationResponse.parse((await reemitir(sub, clientId)).json());
+
+      expect(segunda.code).not.toBe(primera.code);
+      expect(await hashesGuardados()).toEqual([hashDe(segunda.code)]);
+    });
+
+    it("el código viejo responde 404 invitation_not_found y el nuevo se puede canjear (C13)", async () => {
+      const { sub, clientId, codigoInicial } = await darDeAlta();
+      const { code } = ReissueInvitationResponse.parse((await reemitir(sub, clientId)).json());
+
+      const conElViejo = await app.inject({
+        method: "POST",
+        url: "/invitations/redeem",
+        headers: await conToken("sub-ana"),
+        payload: { code: codigoInicial },
+      });
+      const conElNuevo = await app.inject({
+        method: "POST",
+        url: "/invitations/redeem",
+        headers: await conToken("sub-ana"),
+        payload: { code },
+      });
+
+      expect(conElViejo.statusCode).toBe(404);
+      expect(conElViejo.json()).toEqual({ error: "invitation_not_found" });
+      expect(conElNuevo.statusCode).toBe(200);
+      expect(conElNuevo.json()).toEqual({ clientId });
+    });
+
+    it("otro entrenador recibe 403 forbidden y no se escribe nada (C14)", async () => {
+      const { clientId, codigoInicial } = await darDeAlta();
+      await sembrarEntrenador("sub-intruso");
+
+      const respuesta = await reemitir("sub-intruso", clientId);
+
+      expect(respuesta.statusCode).toBe(403);
+      expect(respuesta.json()).toEqual({ error: "forbidden" });
+      expect(await hashesGuardados()).toEqual([hashDe(codigoInicial)]);
+    });
+
+    it("el propio cliente, con su cuenta enlazada, recibe 403 forbidden y no se escribe nada (C14)", async () => {
+      const trainerId = await sembrarEntrenador("sub-entrenador");
+      const clientId = await sembrarCliente(trainerId, "sub-ana");
+
+      const respuesta = await reemitir("sub-ana", clientId);
+
+      expect(respuesta.statusCode).toBe(403);
+      expect(respuesta.json()).toEqual({ error: "forbidden" });
+      expect(await contar("invitations")).toBe(0);
+    });
+
+    it("una cuenta sin perfil recibe 403 forbidden y no se escribe nada (C14)", async () => {
+      const { clientId, codigoInicial } = await darDeAlta();
+
+      const respuesta = await reemitir("sub-sin-perfil", clientId);
+
+      expect(respuesta.statusCode).toBe(403);
+      expect(respuesta.json()).toEqual({ error: "forbidden" });
+      expect(await hashesGuardados()).toEqual([hashDe(codigoInicial)]);
+    });
+
+    it("el entrenador de un cliente ya enlazado recibe 409 client_already_linked y no se escribe nada (C14)", async () => {
+      const trainerId = await sembrarEntrenador("sub-entrenador");
+      const clientId = await sembrarCliente(trainerId, "sub-ana");
+
+      const respuesta = await reemitir("sub-entrenador", clientId);
+
+      expect(respuesta.statusCode).toBe(409);
+      expect(respuesta.json()).toEqual({ error: "client_already_linked" });
+      expect(await contar("invitations")).toBe(0);
+    });
+
+    it("un cliente ajeno ya enlazado sigue pareciendo ajeno: 403 y no 409 (C14)", async () => {
+      const dueno = await sembrarEntrenador("sub-dueno");
+      const clientId = await sembrarCliente(dueno, "sub-ana");
+      await sembrarEntrenador("sub-intruso");
+
+      const respuesta = await reemitir("sub-intruso", clientId);
+
+      expect(respuesta.statusCode).toBe(403);
+      expect(respuesta.json()).toEqual({ error: "forbidden" });
+    });
+
+    it("un cliente que no existe responde 403, igual que uno ajeno (C14)", async () => {
+      await sembrarEntrenador("sub-entrenador");
+
+      const respuesta = await reemitir("sub-entrenador", randomUUID());
+
+      expect(respuesta.statusCode).toBe(403);
+      expect(respuesta.json()).toEqual({ error: "forbidden" });
+    });
+
+    it("un clientId que no es un uuid responde 403 y no 500", async () => {
+      await sembrarEntrenador("sub-entrenador");
+
+      const respuesta = await reemitir("sub-entrenador", "no-es-un-uuid");
+
+      expect(respuesta.statusCode).toBe(403);
+      expect(respuesta.json()).toEqual({ error: "forbidden" });
+    });
+
+    it("ignora el cuerpo: quién reemite sale del token y qué cliente, de la ruta (C14)", async () => {
+      const { sub, trainerId, clientId } = await darDeAlta();
+      const intruso = await sembrarEntrenador("sub-intruso");
+
+      const delIntruso = await reemitir("sub-intruso", clientId, { trainerId, clientId });
+      const delDueno = await reemitir(sub, clientId, {
+        trainerId: intruso,
+        clientId: randomUUID(),
+      });
+
+      expect(delIntruso.statusCode).toBe(403);
+      expect(delDueno.statusCode).toBe(201);
+      const { code } = ReissueInvitationResponse.parse(delDueno.json());
+      expect(await hashesGuardados()).toEqual([hashDe(code)]);
+    });
+
+    it("ignora lo que venga en la URL: quién reemite sale del token (C14)", async () => {
+      const { sub, clientId, codigoInicial } = await darDeAlta();
+      await sembrarEntrenador("sub-intruso");
+
+      const respuesta = await app.inject({
+        method: "POST",
+        url: `/clients/${clientId}/invitations?sub=${sub}`,
+        headers: await conToken("sub-intruso"),
+      });
+
+      expect(respuesta.statusCode).toBe(403);
+      expect(await hashesGuardados()).toEqual([hashDe(codigoInicial)]);
+    });
+
+    it("quien no es el entrenador no toma el bloqueo del cliente: responde sin esperar a quien lo tiene", async () => {
+      // Si la petición de un entrenador ajeno llegara a bloquear la fila del cliente, bastaría
+      // con repetirla para retrasar el canje y la reemisión de clientes que no son suyos.
+      const { clientId } = await darDeAlta();
+      await sembrarEntrenador("sub-intruso");
+
+      const resultado = await database.db.transaction().execute(async (trx) => {
+        await trx
+          .selectFrom("clients")
+          .select("id")
+          .where("id", "=", clientId)
+          .forUpdate()
+          .execute();
+        return Promise.race([
+          reemitir("sub-intruso", clientId).then((respuesta) => respuesta.statusCode),
+          new Promise<"bloqueado">((resolver) => setTimeout(() => resolver("bloqueado"), 1_500)),
+        ]);
+      });
+
+      expect(resultado).toBe(403);
+    });
+
+    it("sin token responde 401 y no se escribe nada", async () => {
+      const { clientId, codigoInicial } = await darDeAlta();
+
+      const respuesta = await app.inject({
+        method: "POST",
+        url: `/clients/${clientId}/invitations`,
+      });
+
+      expect(respuesta.statusCode).toBe(401);
+      expect(await hashesGuardados()).toEqual([hashDe(codigoInicial)]);
     });
   });
 });

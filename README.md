@@ -2,12 +2,14 @@
 
 Plataforma para entrenadores y clientes: registro de entrenamientos que funciona sin conexión, con variaciones semanales propuestas por IA que solo ve el entrenador.
 
-**Estado:** en desarrollo. Lo que existe hoy es la API (`apps/api`) y los contratos que comparte con el cliente (`packages/contracts`): registro de entrenamientos idempotente, lectura incremental y correcciones.
+**Estado:** en desarrollo. Lo que existe hoy es la API (`apps/api`) y los contratos que comparte con el cliente (`packages/contracts`): cuentas e invitaciones, registro de entrenamientos idempotente, lectura incremental y correcciones.
 
 ## Límites conocidos
 
-- **Sin cuentas ni invitaciones todavía.** Los entrenadores, clientes y vínculos entre ellos se crean a mano en la base de datos hasta que exista la spec 006. Mientras tanto solo debe contener datos de prueba, nunca datos reales.
-- **Registro abierto en Neon Auth.** Cualquiera puede crear una cuenta, pero una cuenta sin perfil de entrenador o cliente recibe 403 en todo.
+- **Registro abierto y autoservicio de entrenadores.** Cualquiera puede crear una cuenta en Neon Auth y hacerse entrenador con `POST /trainers`. Hoy no consigue nada que no sea suyo (un entrenador solo ve a sus propios clientes, y no tiene ninguno hasta que da de alta a uno), pero hay que revisarlo cuando existan datos reales.
+- **Sin límite de uso.** Ninguna ruta limita las peticiones por cuenta ni por dirección. La seguridad de los códigos de invitación no depende de eso (tienen 256 bits), pero un abuso de altas sí sería posible.
+- **Sin listado de clientes, sin revocar vínculos y sin envío de invitaciones.** El entrenador recibe el código en la respuesta y se lo entrega al cliente por su cuenta. Cambiar o romper un vínculo se hace en la base de datos y surte efecto al instante.
+- **Datos de prueba.** La base de producción solo debe contener datos de prueba, nunca datos reales.
 
 ## Autenticación
 
@@ -20,6 +22,45 @@ Todas las rutas de sincronización exigen `Authorization: Bearer <JWT de Neon Au
 | 503 `auth_unavailable`                              | El proveedor de identidad no responde                                                | Reintenta con espera creciente.                                                                                                  |
 
 Permisos: un cliente registra y lee solo lo suyo; un entrenador solo lee los registros de sus clientes y no escribe.
+
+## Cuentas e invitaciones
+
+Una cuenta recién creada en Neon Auth no tiene perfil. Para que alguien use la API, su cuenta debe convertirse en **entrenador** o **enlazarse a un cliente** que un entrenador dio de alta. Todas estas rutas exigen `Authorization: Bearer <JWT>` como las de sincronización (401 y 503 como en la tabla anterior). La identidad sale del token; el cuerpo y la URL nunca deciden quién eres.
+
+| Ruta                                  | Quién                        | Éxito                                                                         |
+| ------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------- |
+| `POST /trainers`                      | Una cuenta sin perfil        | 201 `{ "trainerId" }`; 200 con el mismo id si ya era entrenador               |
+| `POST /clients`                       | Un entrenador                | 201 `{ "clientId", "code" }`                                                  |
+| `POST /clients/:clientId/invitations` | El entrenador de ese cliente | 201 `{ "code" }`                                                              |
+| `POST /invitations/redeem`            | Una cuenta sin perfil        | 200 `{ "clientId" }`; 200 igual si repite con el mismo código                 |
+| `GET /me`                             | Cualquier cuenta             | 200 `{ "role": "trainer", "trainerId" }` o `{ "role": "client", "clientId" }` |
+
+`POST /clients` recibe `{ "name": "...", "email": "..." }`: `name` de 1 a 80 caracteres, `email` opcional con formato válido (se guarda en minúsculas, no es único y solo lo ve el entrenador; no sirve para enlazar ni para autenticar).
+
+### El código de invitación
+
+Lo devuelve `POST /clients` y `POST /clients/:clientId/invitations`, **una sola vez**: la base guarda solo su hash y no se puede volver a obtener. El entrenador se lo entrega al cliente, que lo canjea con su propia cuenta. Vale 7 días y es de un solo uso. Si se pierde o caduca, el entrenador emite otro, y eso invalida el anterior.
+
+### Respuestas y qué hace el cliente
+
+| Ruta                                    | Respuesta                            | Cuándo                                                                 | Qué hace el cliente                                                                     |
+| --------------------------------------- | ------------------------------------ | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `POST /clients` y `/invitations/redeem` | 400 `invalid_request` (con `issues`) | El cuerpo no cumple el esquema                                         | Corrige el dato. No reintenta igual.                                                    |
+| `POST /trainers`                        | 409 `already_has_profile`            | La cuenta ya es cliente                                                | Muestra la vista de cliente. No se puede ser las dos cosas.                             |
+| `POST /clients`                         | 403 `forbidden`                      | La cuenta no es entrenador (cliente o sin perfil)                      | No reintenta.                                                                           |
+| `POST /clients/:clientId/invitations`   | 403 `forbidden`                      | No es tu cliente, no existe o el id no es uuid (todos responden igual) | No reintenta.                                                                           |
+| `POST /clients/:clientId/invitations`   | 409 `client_already_linked`          | Tu cliente ya enlazó su cuenta: no hace falta otro código              | Deja de ofrecer reenviar la invitación.                                                 |
+| `POST /invitations/redeem`              | 400 `invalid_code`                   | El código está mal formado                                             | Pide al usuario que lo revise.                                                          |
+| `POST /invitations/redeem`              | 404 `invitation_not_found`           | El código no existe o ya fue reemplazado por otro                      | Pide al usuario que solicite uno nuevo a su entrenador.                                 |
+| `POST /invitations/redeem`              | 410 `invitation_expired`             | Pasaron los 7 días                                                     | Igual: pedir uno nuevo.                                                                 |
+| `POST /invitations/redeem`              | 409 `invitation_already_used`        | Lo canjeó otra cuenta                                                  | Pedir uno nuevo.                                                                        |
+| `POST /invitations/redeem`              | 409 `already_has_profile`            | La cuenta ya es entrenador o ya está enlazada a otro cliente           | No reintenta; entra con su perfil.                                                      |
+| `GET /me`                               | 404 `no_profile`                     | Cuenta recién creada, sin perfil                                       | Ofrece «soy entrenador» (`POST /trainers`) o «tengo un código» (`/invitations/redeem`). |
+| `GET /me`                               | 403 `forbidden`                      | La cuenta figura como entrenador y como cliente (no debería ocurrir)   | No reintenta; es un error a investigar.                                                 |
+
+Cada código de error tiene un solo significado. Los reintentos de red son seguros: `POST /trainers` y el canje son idempotentes para la misma cuenta.
+
+> **Cuidado al llamar desde el móvil.** Un `POST` con `content-type: application/json` y el cuerpo vacío lo rechaza Fastify con 400 antes de llegar a nuestro código. `POST /trainers` y `POST /clients/:clientId/invitations` no llevan cuerpo: envíalos sin esa cabecera, o con `{}`.
 
 ## Sincronización
 

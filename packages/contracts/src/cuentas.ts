@@ -9,6 +9,7 @@ export const AccountErrorCode = z.enum([
   "invitation_already_used",
   "no_profile",
   "forbidden",
+  "client_already_linked",
 ]);
 
 export type AccountErrorCode = z.infer<typeof AccountErrorCode>;
@@ -41,10 +42,13 @@ export const CreateClientRequest = z.object({
 
 export type CreateClientRequest = z.infer<typeof CreateClientRequest>;
 
+/** Un código de invitación: 32 bytes aleatorios en base64url, sin relleno (spec 006, D3). */
+const InvitationCode = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+
 /** El código solo se devuelve en esta respuesta: no se puede volver a obtener (spec 006, C4). */
 export const CreateClientResponse = z.object({
   clientId: z.uuid(),
-  code: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  code: InvitationCode,
 });
 
 export type CreateClientResponse = z.infer<typeof CreateClientResponse>;
@@ -69,3 +73,12 @@ export const MeResponse = z.discriminatedUnion("role", [
 ]);
 
 export type MeResponse = z.infer<typeof MeResponse>;
+
+/**
+ * Respuesta de POST /clients/:clientId/invitations (spec 006, C13). Es el código nuevo, que como
+ * el del alta solo se devuelve aquí. La petición no lleva cuerpo: cliente y entrenador salen de la
+ * ruta y del token.
+ */
+export const ReissueInvitationResponse = z.object({ code: InvitationCode });
+
+export type ReissueInvitationResponse = z.infer<typeof ReissueInvitationResponse>;

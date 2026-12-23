@@ -7,15 +7,19 @@ import {
   type MeResponse,
   RedeemRequest,
   type RedeemResponse,
+  type ReissueInvitationResponse,
   type TrainerResponse,
 } from "@coachlink/contracts";
 import type { FastifyPluginAsync } from "fastify";
+import { z } from "zod";
 import { subDe } from "../auth-guard.js";
 import { decidir } from "../authorization.js";
-import { resolverPerfil } from "../authorization-db.js";
+import { entrenadorDelCliente, resolverPerfil } from "../authorization-db.js";
 import { canjearInvitacion, type ResultadoCanje } from "../canje-db.js";
-import { crearClienteConInvitacion, hacerseEntrenador } from "../cuentas-db.js";
+import { crearClienteConInvitacion, hacerseEntrenador, reemitirInvitacion } from "../cuentas-db.js";
 import type { Database } from "../database.js";
+
+const ClientId = z.uuid();
 
 /** Cada resultado de un canje fallido, con su código HTTP y su error. Un código, un significado. */
 const ERRORES_DE_CANJE = {
@@ -138,6 +142,48 @@ export const cuentasRoutes: FastifyPluginAsync<CuentasRoutesOptions> = async (ap
       case "ambiguo": {
         const respuesta: AccountErrorResponse = { error: "forbidden" };
         return reply.code(403).send(respuesta);
+      }
+    }
+  });
+
+  // Solo el entrenador de ese cliente reemite, y solo mientras al cliente le falte enlazar su
+  // cuenta (C13, C14). El cliente y el entrenador salen de la ruta y del token, nunca del cuerpo.
+  // Un cliente ajeno, uno inexistente y un id que no es uuid dan lo mismo (403): no se revela cuáles
+  // existen. La matriz decide antes de tocar nada para que quien no es el dueño no llegue a
+  // bloquear la fila del cliente; la operación vuelve a comprobarlo ya con el bloqueo puesto.
+  app.post("/clients/:clientId/invitations", async (request, reply) => {
+    const prohibido = () => {
+      const respuesta: AccountErrorResponse = { error: "forbidden" };
+      return reply.code(403).send(respuesta);
+    };
+
+    const clientId = ClientId.safeParse((request.params as { clientId?: unknown }).clientId);
+    if (!clientId.success) return prohibido();
+    const perfil = await resolverPerfil(options.db, subDe(request));
+    if (perfil.tipo !== "entrenador") return prohibido();
+    const dueno = await entrenadorDelCliente(options.db, clientId.data);
+    const permitido = decidir({
+      perfil,
+      accion: "reemitir-invitacion",
+      clientId: clientId.data,
+      entrenadorDelCliente: dueno,
+    });
+    if (!permitido) return prohibido();
+
+    const resultado = await reemitirInvitacion(options.db, {
+      trainerId: perfil.trainerId,
+      clientId: clientId.data,
+    });
+    switch (resultado.resultado) {
+      case "reemitida": {
+        const respuesta: ReissueInvitationResponse = { code: resultado.code };
+        return reply.code(201).send(respuesta);
+      }
+      case "cliente_no_es_tuyo":
+        return prohibido();
+      case "ya_vinculado": {
+        const respuesta: AccountErrorResponse = { error: "client_already_linked" };
+        return reply.code(409).send(respuesta);
       }
     }
   });
